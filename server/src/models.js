@@ -1,0 +1,68 @@
+import mongoose from 'mongoose';
+const { Schema, model } = mongoose;
+
+const userSchema = new Schema({
+  name: { type: String, required: true },
+  email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+  passwordHash: { type: String, required: true },
+  role: { type: String, enum: ['cuisine', 'salle', 'gerant'], required: true }
+}, { timestamps: true });
+
+const dishSchema = new Schema({
+  name: { type: String, required: true, trim: true },
+  description: { type: String, default: '' },
+  price: { type: Number, required: true, min: 0 }, // en centimes
+  category: { type: String, enum: ['Entrées', 'Plats', 'Desserts', 'Boissons'], required: true },
+  photo: { type: String, default: '' },
+  available: { type: Boolean, default: true },
+  featured: { type: Boolean, default: false },
+  allergens: { type: [String], default: [] },
+  station: { type: String, enum: ['chaud', 'froid', 'dessert', 'bar'], default: 'chaud' }
+}, { timestamps: true });
+
+const orderSchema = new Schema({
+  number: { type: Number, required: true, unique: true },
+  table: { type: Number, required: true, min: 1 },
+  customerName: { type: String, required: true, trim: true },
+  phone: { type: String, required: true, trim: true },
+  items: [{
+    dish: { type: Schema.Types.ObjectId, ref: 'Dish' },
+    name: String,
+    price: Number,
+    qty: { type: Number, min: 1 },
+    note: { type: String, default: '' },
+    photo: String,
+    station: String
+  }],
+  note: { type: String, default: '' },
+  total: { type: Number, required: true },
+  status: { type: String, enum: ['new', 'preparing', 'ready', 'served'], default: 'new' },
+  times: {
+    preparing: Date,
+    ready: Date,
+    served: Date
+  }
+}, { timestamps: true });
+orderSchema.index({ status: 1, createdAt: 1 });
+
+const callSchema = new Schema({
+  table: { type: Number, required: true },
+  type: { type: String, enum: ['waiter', 'bill'], required: true },
+  customerName: String,
+  resolved: { type: Boolean, default: false }
+}, { timestamps: true });
+
+const counterSchema = new Schema({ _id: String, seq: { type: Number, default: 0 } });
+
+export const User = model('User', userSchema);
+export const Dish = model('Dish', dishSchema);
+export const Order = model('Order', orderSchema);
+export const Call = model('Call', callSchema);
+export const Counter = model('Counter', counterSchema);
+
+export async function nextOrderNumber() {
+  const c = await Counter.findOneAndUpdate({ _id: 'order' }, { $inc: { seq: 1 } }, { returnDocument: 'after', upsert: true });
+  return 100 + c.seq;
+}
+
+export const TABLE_COUNT = Number(process.env.TABLE_COUNT || 28);

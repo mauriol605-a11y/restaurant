@@ -1,0 +1,237 @@
+import express from 'express';
+import cors from 'cors';
+import jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
+import QRCode from 'qrcode';
+import mongoose from 'mongoose';
+import { User, Dish, Order, Call, nextOrderNumber, TABLE_COUNT } from './models.js';
+
+const SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
+const ROLE_ORDER = { cuisine: 1, salle: 1, gerant: 2 };
+
+export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
+  const app = express();
+  app.use(cors());
+  app.use(express.json({ limit: '1mb' }));
+  const emit = (event, payload, room = 'staff') => io && io.to(room).emit(event, payload);
+
+  const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+  const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
+  const validId = (id) => mongoose.isValidObjectId(id);
+
+  const auth = (minRole) => (req, res, next) => {
+    const h = req.headers.authorization || '';
+    const token = h.startsWith('Bearer ') ? h.slice(7) : null;
+    if (!token) return bad(res, 'Authentification requise', 401);
+    try {
+      const p = jwt.verify(token, SECRET);
+      req.user = p;
+      if (minRole && p.role !== 'gerant' && !(minRole === 'staff' && ROLE_ORDER[p.role]) && p.role !== minRole) return bad(res, 'Accès refusé', 403);
+      next();
+    } catch { bad(res, 'Session expirée', 401); }
+  };
+  const staff = auth('staff');
+  const manager = auth('gerant');
+
+  app.get('/api/health', (req, res) => res.json({ ok: true }));
+
+  // ---------- Auth ----------
+  app.post('/api/auth/login', wrap(async (req, res) => {
+    const { email, password } = req.body || {};
+    if (!email || !password) return bad(res, 'E-mail et mot de passe requis');
+    const u = await User.findOne({ email: String(email).toLowerCase().trim() });
+    if (!u || !(await bcrypt.compare(String(password), u.passwordHash))) return bad(res, 'Identifiants incorrects', 401);
+    const token = jwt.sign({ id: u.id, role: u.role, name: u.name }, SECRET, { expiresIn: '12h' });
+    res.json({ token, user: { id: u.id, name: u.name, role: u.role, email: u.email } });
+  }));
+
+  // ---------- Carte ----------
+  app.get('/api/menu', wrap(async (req, res) => {
+    const dishes = await Dish.find().sort({ category: 1, createdAt: 1 });
+    res.json(dishes);
+  }));
+
+  app.post('/api/dishes', manager, wrap(async (req, res) => {
+    const d = pickDish(req.body);
+    if (!d.name || !(d.price >= 0) || !d.category) return bad(res, 'Nom, prix et catégorie requis');
+    const dish = await Dish.create(d);
+    emit('menu:updated', dish, 'all');
+    res.status(201).json(dish);
+  }));
+
+  app.put('/api/dishes/:id', manager, wrap(async (req, res) => {
+    if (!validId(req.params.id)) return bad(res, 'Plat introuvable', 404);
+    const dish = await Dish.findByIdAndUpdate(req.params.id, pickDish(req.body, true), { returnDocument: 'after', runValidators: true });
+    if (!dish) return bad(res, 'Plat introuvable', 404);
+    emit('menu:updated', dish, 'all');
+    res.json(dish);
+  }));
+
+  app.patch('/api/dishes/:id/availability', staff, wrap(async (req, res) => {
+    if (!validId(req.params.id)) return bad(res, 'Plat introuvable', 404);
+    const dish = await Dish.findByIdAndUpdate(req.params.id, { available: !!req.body.available }, { returnDocument: 'after' });
+    if (!dish) return bad(res, 'Plat introuvable', 404);
+    emit('menu:updated', dish, 'all');
+    res.json(dish);
+  }));
+
+  app.delete('/api/dishes/:id', manager, wrap(async (req, res) => {
+    if (!validId(req.params.id)) return bad(res, 'Plat introuvable', 404);
+    const dish = await Dish.findByIdAndDelete(req.params.id);
+    if (!dish) return bad(res, 'Plat introuvable', 404);
+    emit('menu:updated', { _id: dish.id, deleted: true }, 'all');
+    res.json({ ok: true });
+  }));
+
+  // ---------- Commandes ----------
+  app.post('/api/orders', wrap(async (req, res) => {
+    const { customerName, phone, table, items, note } = req.body || {};
+    const tableNo = Number(table);
+    if (!customerName || !String(customerName).trim()) return bad(res, 'Votre nom est requis');
+    if (!phone || String(phone).replace(/\D/g, '').length < 8) return bad(res, 'Numéro de téléphone invalide');
+    if (!Number.isInteger(tableNo) || tableNo < 1 || tableNo > TABLE_COUNT) return bad(res, `Numéro de table invalide (1 à ${TABLE_COUNT})`);
+    if (!Array.isArray(items) || !items.length) return bad(res, 'Le panier est vide');
+    const ids = items.map(i => i.dishId);
+    if (ids.some(id => !validId(id))) return bad(res, 'Plat invalide');
+    const dishes = await Dish.find({ _id: { $in: ids } });
+    const byId = new Map(dishes.map(d => [d.id, d]));
+    const lines = [];
+    let total = 0;
+    for (const i of items) {
+      const d = byId.get(String(i.dishId));
+      const qty = Number(i.qty);
+      if (!d) return bad(res, 'Plat introuvable');
+      if (!d.available) return bad(res, `« ${d.name} » n'est plus disponible`, 409);
+      if (!Number.isInteger(qty) || qty < 1 || qty > 20) return bad(res, 'Quantité invalide');
+      total += d.price * qty;
+      lines.push({ dish: d._id, name: d.name, price: d.price, qty, note: String(i.note || '').slice(0, 200), photo: d.photo, station: d.station });
+    }
+    const order = await Order.create({
+      number: await nextOrderNumber(), table: tableNo, customerName: String(customerName).trim().slice(0, 60),
+      phone: String(phone).trim().slice(0, 30), items: lines, note: String(note || '').slice(0, 300), total
+    });
+    emit('order:new', order);
+    res.status(201).json(order);
+  }));
+
+  app.get('/api/orders/:id', wrap(async (req, res) => {
+    if (!validId(req.params.id)) return bad(res, 'Commande introuvable', 404);
+    const o = await Order.findById(req.params.id);
+    if (!o) return bad(res, 'Commande introuvable', 404);
+    res.json(o);
+  }));
+
+  // commandes d'une table (pour l'addition du client): même nom + téléphone requis
+  app.post('/api/orders/lookup', wrap(async (req, res) => {
+    const { table, phone } = req.body || {};
+    const since = new Date(Date.now() - 6 * 3600 * 1000);
+    const orders = await Order.find({ table: Number(table), phone: String(phone || '').trim(), createdAt: { $gte: since } }).sort({ createdAt: 1 });
+    res.json(orders);
+  }));
+
+  app.get('/api/orders', staff, wrap(async (req, res) => {
+    const q = {};
+    if (req.query.status) q.status = { $in: String(req.query.status).split(',') };
+    const since = new Date(); since.setHours(0, 0, 0, 0);
+    if (!req.query.status || req.query.status.includes('served')) q.createdAt = { $gte: since };
+    res.json(await Order.find(q).sort({ createdAt: 1 }));
+  }));
+
+  const NEXT = { new: 'preparing', preparing: 'ready', ready: 'served' };
+  app.patch('/api/orders/:id/status', staff, wrap(async (req, res) => {
+    if (!validId(req.params.id)) return bad(res, 'Commande introuvable', 404);
+    const o = await Order.findById(req.params.id);
+    if (!o) return bad(res, 'Commande introuvable', 404);
+    const { status } = req.body || {};
+    if (!['preparing', 'ready', 'served'].includes(status)) return bad(res, 'Statut invalide');
+    if (NEXT[o.status] !== status) return bad(res, `Transition impossible de « ${o.status} » à « ${status} »`, 409);
+    if (status === 'served' && req.user.role === 'cuisine') return bad(res, 'Seule la salle peut marquer une commande servie', 403);
+    o.status = status;
+    o.set(`times.${status}`, new Date());
+    await o.save();
+    emit('order:updated', o);
+    emit('order:updated', o, `order:${o.id}`);
+    res.json(o);
+  }));
+
+  // ---------- Appels ----------
+  app.post('/api/calls', wrap(async (req, res) => {
+    const { table, type, customerName } = req.body || {};
+    const t = Number(table);
+    if (!Number.isInteger(t) || t < 1 || t > TABLE_COUNT) return bad(res, 'Table invalide');
+    if (!['waiter', 'bill'].includes(type)) return bad(res, 'Type invalide');
+    let call = await Call.findOne({ table: t, type, resolved: false });
+    if (!call) { call = await Call.create({ table: t, type, customerName: String(customerName || '').slice(0, 60) }); emit('call:new', call); }
+    res.status(201).json(call);
+  }));
+
+  app.get('/api/calls', staff, wrap(async (req, res) => res.json(await Call.find({ resolved: false }).sort({ createdAt: 1 }))));
+
+  app.patch('/api/calls/:id/resolve', staff, wrap(async (req, res) => {
+    if (!validId(req.params.id)) return bad(res, 'Appel introuvable', 404);
+    const c = await Call.findByIdAndUpdate(req.params.id, { resolved: true }, { returnDocument: 'after' });
+    if (!c) return bad(res, 'Appel introuvable', 404);
+    emit('call:updated', c);
+    res.json(c);
+  }));
+
+  // ---------- Salle, QR, stats ----------
+  app.get('/api/floor', staff, wrap(async (req, res) => {
+    const [orders, calls] = await Promise.all([Order.find({ status: { $in: ['new', 'preparing', 'ready'] } }), Call.find({ resolved: false })]);
+    const eating = await Order.find({ status: 'served', updatedAt: { $gte: new Date(Date.now() - 90 * 60000) } });
+    const tables = [];
+    for (let n = 1; n <= TABLE_COUNT; n++) {
+      const o = orders.filter(x => x.table === n);
+      const c = calls.filter(x => x.table === n);
+      let state = 'libre';
+      if (c.length) state = 'appel';
+      else if (o.some(x => x.status === 'ready')) state = 'servir';
+      else if (o.length) state = 'prep';
+      else if (eating.some(x => x.table === n)) state = 'mange';
+      tables.push({ number: n, state, orders: o.map(x => x.id), calls: c.map(x => ({ id: x.id, type: x.type })), customer: (o[0] || eating.find(x => x.table === n))?.customerName || null });
+    }
+    res.json(tables);
+  }));
+
+  app.get('/api/tables/:n/qr', manager, wrap(async (req, res) => {
+    const n = Number(req.params.n);
+    if (!Number.isInteger(n) || n < 1 || n > TABLE_COUNT) return bad(res, 'Table invalide');
+    const url = `${publicUrl}/t/${n}`;
+    const dataUrl = await QRCode.toDataURL(url, { margin: 1, width: 360 });
+    res.json({ table: n, url, dataUrl });
+  }));
+
+  app.get('/api/stats', manager, wrap(async (req, res) => {
+    const since = new Date(); since.setHours(0, 0, 0, 0);
+    const orders = await Order.find({ createdAt: { $gte: since } });
+    const total = orders.reduce((s, o) => s + o.total, 0);
+    const prepTimes = orders.filter(o => o.times?.ready).map(o => (o.times.ready - o.createdAt) / 60000);
+    const avgPrep = prepTimes.length ? prepTimes.reduce((a, b) => a + b, 0) / prepTimes.length : 0;
+    res.json({ orders: orders.length, revenue: total, basket: orders.length ? Math.round(total / orders.length) : 0, avgPrepMinutes: Math.round(avgPrep * 10) / 10 });
+  }));
+
+  // ---------- Erreurs ----------
+  app.use('/api', (req, res) => bad(res, 'Route inconnue', 404));
+  app.use((err, req, res, next) => {
+    if (err.name === 'ValidationError' || err.name === 'CastError') return bad(res, err.message);
+    console.error(err);
+    res.status(500).json({ error: 'Erreur serveur' });
+  });
+  return app;
+}
+
+function pickDish(b = {}, partial = false) {
+  const out = {};
+  const set = (k, v) => { if (!partial || b[k] !== undefined) out[k] = v; };
+  set('name', typeof b.name === 'string' ? b.name.trim() : b.name);
+  set('description', b.description);
+  if (!partial || b.price !== undefined) out.price = Number(b.price);
+  set('category', b.category);
+  set('photo', b.photo);
+  if (!partial || b.available !== undefined) out.available = b.available !== false;
+  if (!partial || b.featured !== undefined) out.featured = !!b.featured;
+  set('allergens', Array.isArray(b.allergens) ? b.allergens : []);
+  set('station', b.station);
+  for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
+  return out;
+}

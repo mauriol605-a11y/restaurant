@@ -1,0 +1,78 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { api, euro } from '../api.js';
+import { useLive } from '../useLive.js';
+import { StaffShell, mins } from './Staff.jsx';
+
+const LBL = { libre: 'Libre', prep: 'En cuisine', servir: 'À servir', appel: 'Appel', mange: 'Repas' };
+const pos = (n) => { const i = n - 1, col = i % 7, row = Math.floor(i / 7); return { left: 28 + col * 112, top: 100 + row * 110 }; };
+
+export default function Floor() {
+  const [tables, setTables] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [calls, setCalls] = useState([]);
+  const [sel, setSel] = useState(null);
+  const [err, setErr] = useState('');
+  const load = useCallback(async () => {
+    try {
+      const [t, o, c] = await Promise.all([api('/floor', { auth: true }), api('/orders?status=new,preparing,ready', { auth: true }), api('/calls', { auth: true })]);
+      setTables(t); setOrders(o); setCalls(c);
+    } catch (e) { setErr(e.message); }
+  }, []);
+  useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
+  const token = JSON.parse(localStorage.getItem('staff') || '{}').token;
+  useLive({ token }, { connect: load, 'order:new': load, 'order:updated': load, 'call:new': load, 'call:updated': load });
+
+  const serve = async (o) => { try { await api(`/orders/${o._id}/status`, { method: 'PATCH', body: { status: 'served' }, auth: true }); load(); } catch (e) { setErr(e.message); } };
+  const resolve = async (c) => { try { await api(`/calls/${c._id}/resolve`, { method: 'PATCH', auth: true }); load(); } catch (e) { setErr(e.message); } };
+
+  const selOrders = orders.filter(o => o.table === sel);
+  const selCalls = calls.filter(c => c.table === sel);
+  const todo = [...orders.filter(o => o.status === 'ready').map(o => ({ k: 'o' + o._id, t: `Servir la table ${o.table}`, sub: `prête depuis ${Math.max(1, Math.floor(mins(o.times?.ready || o.updatedAt) / 60))} min`, ok: true, table: o.table })),
+    ...calls.map(c => ({ k: 'c' + c._id, t: c.type === 'bill' ? `Table ${c.table} demande l'addition` : `Table ${c.table} appelle un serveur`, sub: c.customerName || '', ok: false, table: c.table }))];
+  const nCalls = calls.length;
+
+  return (
+    <StaffShell title="Salle · Service du soir" current="salle" bg="salle" tabs={<span className="pill" style={{ background: nCalls ? '#FFD5CF' : 'rgba(255,255,255,.14)', color: nCalls ? '#6D0F05' : '#fff' }}>{nCalls} appel{nCalls > 1 ? 's' : ''} · {orders.filter(o => o.status === 'ready').length} à servir</span>}>
+      {err && <div className="err" role="alert">{err}</div>}
+      <div className="row" style={{ alignItems: 'flex-start', flexWrap: 'wrap', gap: 20 }}>
+        <div className="col" style={{ flex: '2 1 640px', minWidth: 0 }}>
+          <div className="row glass" style={{ borderRadius: 24, padding: '10px 18px', flexWrap: 'wrap', gap: 16, fontSize: 13, fontWeight: 600 }}>
+            {Object.entries(LBL).map(([k, l]) => <span key={k} className="row" style={{ gap: 8 }}><i className={'s-' + k} style={{ width: 14, height: 14, borderRadius: 5, border: '2px solid #E7E2D9', background: k === 'libre' ? '#fff' : undefined, display: 'inline-block' }} />{l}</span>)}
+            <span style={{ marginLeft: 'auto', color: '#BDB9AF' }}>{tables.filter(t => t.state !== 'libre').length} tables occupées sur {tables.length}</span>
+          </div>
+          <div style={{ overflowX: 'auto', borderRadius: 26 }}>
+            <div className="floor">
+              <div style={{ position: 'absolute', left: 24, top: 22, width: 230, height: 54, borderRadius: 14, background: 'var(--ink)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, letterSpacing: '.08em' }}>BAR</div>
+              <div style={{ position: 'absolute', right: 24, top: 22, width: 200, height: 54, borderRadius: 14, background: '#D9D3C7', color: '#4A453C', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, letterSpacing: '.08em' }}>PASSE CUISINE</div>
+              {tables.map(t => (
+                <button key={t.number} aria-label={`Table ${t.number}, ${LBL[t.state]}`} className={`tbl s-${t.state}` + (sel === t.number ? ' sel' : '')} style={pos(t.number)} onClick={() => setSel(t.number)}>
+                  <span className="h" style={{ fontSize: 20, lineHeight: 1 }}>{t.number}</span><small>{LBL[t.state]}</small>
+                </button>))}
+            </div>
+          </div>
+        </div>
+        <div className="col" style={{ flex: '1 1 340px', minWidth: 0 }}>
+          <div className="panel col" style={{ gap: 14 }}>
+            {sel ? <>
+              <div className="row" style={{ justifyContent: 'space-between' }}><div><div className="lbl">Table sélectionnée</div><div className="h" style={{ fontSize: 44, lineHeight: 1 }}>{sel}</div></div><span className="pill">{LBL[tables.find(t => t.number === sel)?.state || 'libre']}</span></div>
+              {!selOrders.length && !selCalls.length && <div className="mute">Rien en cours sur cette table.</div>}
+              {selOrders.map(o => (
+                <div key={o._id} className="col" style={{ gap: 10, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+                  <div className="row"><b className="grow">{o.customerName} · n° {o.number}</b><span className="pill">{{ new: 'Reçue', preparing: 'En préparation', ready: 'Prête' }[o.status]}</span></div>
+                  {o.items.map((l, i) => <div key={i} className="row" style={{ fontSize: 14.5, fontWeight: 600 }}><div className="tile" style={{ width: 40, height: 40, borderRadius: 10 }}><img src={l.photo} alt="" /></div><span className="grow">{l.qty} × {l.name}</span><span className="mute">{euro(l.price * l.qty)}</span></div>)}
+                  {o.note && <div style={{ background: '#FFEFD8', color: 'var(--amber)', borderRadius: 12, padding: '10px 12px', fontSize: 13.5, fontWeight: 700 }}>{o.note}</div>}
+                  <button className="btn sm" disabled={o.status !== 'ready'} onClick={() => serve(o)} style={{ width: '100%' }}>{o.status === 'ready' ? 'Marquer servie' : 'En attente de la cuisine'}</button>
+                </div>))}
+              {selCalls.map(c => <div key={c._id} className="row" style={{ background: '#FFD5CF', borderRadius: 14, padding: '10px 12px' }}><b className="grow" style={{ color: '#6D0F05' }}>{c.type === 'bill' ? 'Demande l\'addition' : 'Appelle un serveur'}</b><button className="btn sm" onClick={() => resolve(c)}>Traité</button></div>)}
+            </> : <div className="mute">Touchez une table du plan pour voir sa commande.</div>}
+          </div>
+          <div className="panel col" style={{ gap: 14 }}>
+            <div className="row"><span className="h grow" style={{ fontSize: 19 }}>À faire maintenant</span><span className="pill">{todo.length}</span></div>
+            {!todo.length && <div className="mute">Tout est à jour.</div>}
+            {todo.map(x => <button key={x.k} onClick={() => setSel(x.table)} className="row" style={{ background: 'none', border: 0, textAlign: 'left', padding: 0 }}><span style={{ width: 12, height: 12, borderRadius: 6, background: x.ok ? 'var(--green)' : 'var(--red)', flex: 'none' }} /><span className="grow"><b style={{ fontSize: 14.5 }}>{x.t}</b><div className="mute" style={{ fontSize: 13 }}>{x.sub}</div></span>→</button>)}
+          </div>
+        </div>
+      </div>
+    </StaffShell>
+  );
+}
