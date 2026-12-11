@@ -1,38 +1,55 @@
+import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import { User, Dish } from './models.js';
+import { User, Dish, Counter } from './models.js';
 
-const E = (c) => Math.round(c * 100);
+// Prix en FCFA (franc CFA, sans décimales).
 export const DISHES = [
-  { name: 'Burrata et tomates anciennes', description: 'Huile d\'olive, basilic, fleur de sel.', price: E(14), category: 'Entrées', photo: '/img/burrata.jpg', allergens: ['Lait'], station: 'froid' },
-  { name: 'Salade de saison', description: 'Jeunes pousses, légumes croquants, vinaigrette miel-moutarde.', price: E(11.5), category: 'Entrées', photo: '/img/assiette.jpg', allergens: ['Moutarde'], station: 'froid' },
-  { name: 'Tomates, ail et basilic', description: 'Tomates rôties, pain grillé.', price: E(10), category: 'Entrées', photo: '/img/tomates.jpg', allergens: ['Gluten'], station: 'froid' },
-  { name: 'Magret de canard', description: 'Poitrine rôtie, jus au miel de châtaignier, gratin dauphinois.', price: E(22), category: 'Plats', photo: '/img/magret.jpg', allergens: ['Lait'], station: 'chaud' },
-  { name: 'Risotto aux cèpes', description: 'Parmesan, huile de truffe.', price: E(18.5), category: 'Plats', photo: '/img/risotto.jpg', allergens: ['Lait'], station: 'chaud' },
-  { name: 'Filet de bar', description: 'Beurre blanc, légumes de saison.', price: E(24), category: 'Plats', photo: '/img/bar.jpg', allergens: ['Poisson', 'Lait'], station: 'chaud', featured: true },
-  { name: 'Tarte fine aux légumes', description: 'Pâte feuilletée, légumes grillés, chèvre frais.', price: E(16), category: 'Plats', photo: '/img/tarte.jpg', allergens: ['Gluten', 'Lait'], station: 'chaud' },
-  { name: 'Mousse au chocolat', description: 'Chocolat noir 70 %, fleur de sel.', price: E(8.5), category: 'Desserts', photo: '/img/mousse.jpg', allergens: ['Lait', 'Œufs'], station: 'dessert' },
-  { name: 'Spritz maison', description: 'Prosecco, apéritif amer, orange.', price: E(9), category: 'Boissons', photo: '/img/cocktails.jpg', allergens: [], station: 'bar' }
+  { name: 'Beignets de haricot (akara)', description: 'Beignets dorés de haricots, sauce pimentée maison.', price: 1500, category: 'Entrées', photo: '/img/akara.jpg', allergens: [], station: 'chaud' },
+  { name: 'Brochettes de bœuf épicées', description: 'Marinade aux épices, oignons et piment frais.', price: 2500, category: 'Entrées', photo: '/img/brochette.jpg', allergens: [], station: 'chaud' },
+  { name: 'Alloco', description: 'Bananes plantain frites, sauce tomate pimentée.', price: 1500, category: 'Entrées', photo: '/img/alloco.jpg', allergens: [], station: 'chaud' },
+  { name: 'Poulet bicyclette braisé', description: 'Poulet fermier mariné et braisé, alloco et piment.', price: 5500, category: 'Plats', photo: '/img/poulet.jpg', allergens: [], station: 'chaud', featured: true },
+  { name: 'Capitaine braisé', description: 'Poisson capitaine grillé au charbon, oignons, tomates.', price: 7000, category: 'Plats', photo: '/img/capitaine.jpg', allergens: ['Poisson'], station: 'chaud' },
+  { name: 'Poisson braisé, alloco et riz', description: 'Poisson entier braisé, alloco, riz et sauce.', price: 5000, category: 'Plats', photo: '/img/poisson.jpg', allergens: ['Poisson'], station: 'chaud' },
+  { name: 'Igname pilée, sauce légumes', description: 'Igname pilée à la main, sauce aux légumes feuilles et viande.', price: 4000, category: 'Plats', photo: '/img/igname.jpg', allergens: [], station: 'chaud' },
+  { name: 'Sauce graine et riz', description: 'Sauce de noix de palme, viande de bœuf, riz blanc.', price: 4500, category: 'Plats', photo: '/img/graine.jpg', allergens: [], station: 'chaud' },
+  { name: 'Riz au gras', description: 'Riz mijoté à la tomate et aux épices, poisson frit.', price: 3500, category: 'Plats', photo: '/img/riz.jpg', allergens: ['Poisson'], station: 'chaud' },
+  { name: 'Salade de fruits tropicaux', description: 'Ananas, mangue, papaye et fruit de saison.', price: 2000, category: 'Desserts', photo: '/img/ananas.jpg', allergens: [], station: 'dessert' },
+  { name: 'Assiette de fruits frais', description: 'Mangue, papaye et ananas, citron vert.', price: 2500, category: 'Desserts', photo: '/img/fruits.jpg', allergens: [], station: 'dessert' },
+  { name: 'Jus de bissap', description: 'Fleurs d\'hibiscus, menthe et un peu de gingembre, bien frais.', price: 1000, category: 'Boissons', photo: '/img/bissap.jpg', allergens: [], station: 'bar' },
+  { name: 'Cocktail de fruits maison', description: 'Jus de fruits frais pressés, glace pilée.', price: 2000, category: 'Boissons', photo: '/img/jus.jpg', allergens: [], station: 'bar' }
 ];
 
-export async function seed({ reset = false, log = console.log } = {}) {
-  if (reset) { await Dish.deleteMany({}); await User.deleteMany({}); }
-  if (!(await Dish.countDocuments())) { await Dish.insertMany(DISHES); log(`${DISHES.length} plats créés`); }
-  const accounts = [
-    ['Chef Marcel', 'cuisine@chezmarcel.fr', 'cuisine'],
-    ['Léo', 'salle@chezmarcel.fr', 'salle'],
-    ['Marcel (gérant)', 'gerant@chezmarcel.fr', 'gerant']
-  ];
-  for (const [name, email, role] of accounts) {
-    if (!(await User.findOne({ email }))) {
-      await User.create({ name, email, role, passwordHash: await bcrypt.hash(process.env.SEED_PASSWORD || 'motdepasse', 10) });
-      log(`Compte créé : ${email}`);
-    }
+const SEED_VERSION = 3;
+
+// Au premier lancement : la carte de démonstration et le compte super admin.
+// Les comptes de la cuisine, de la salle et du gérant se créent ensuite dans l'espace super admin.
+export async function seed({ log = console.log } = {}) {
+  const v = await Counter.findById('seedVersion');
+  if ((v?.seq || 0) < SEED_VERSION) {
+    await Dish.deleteMany({});
+    await Dish.insertMany(DISHES);
+    // anciens comptes de démonstration, remplacés par ceux du super admin
+    await User.deleteMany({ email: { $in: ['cuisine@chezmarcel.fr', 'salle@chezmarcel.fr', 'gerant@chezmarcel.fr'] } });
+    await Counter.findOneAndUpdate({ _id: 'seedVersion' }, { seq: SEED_VERSION }, { upsert: true });
+    log(`${DISHES.length} plats créés`);
+  }
+  const email = (process.env.SUPERADMIN_EMAIL || 'superadmin@tablo.bj').toLowerCase();
+  if (!(await User.findOne({ role: 'superadmin' }))) {
+    const password = process.env.SUPERADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url');
+    await User.create({ name: 'Super admin', email, role: 'superadmin', passwordHash: await bcrypt.hash(password, 10) });
+    log(`SUPER ADMIN CRÉÉ : ${email} / mot de passe : ${password}  (notez-le : il n'est affiché qu'une fois)`);
   }
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop())) {
   const { connectDb, disconnectDb } = await import('./db.js');
   await connectDb();
-  await seed({ reset: process.argv.includes('--reset') });
+  await seed();
+  if (process.argv.includes('--reset-superadmin')) {
+    const password = process.env.SUPERADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url');
+    const u = await User.findOne({ role: 'superadmin' });
+    u.passwordHash = await bcrypt.hash(password, 10); u.active = true; await u.save();
+    console.log(`SUPER ADMIN : ${u.email} / nouveau mot de passe : ${password}`);
+  }
   await disconnectDb();
 }

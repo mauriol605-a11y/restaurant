@@ -26,12 +26,15 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     try {
       const p = jwt.verify(token, SECRET);
       req.user = p;
-      if (minRole && p.role !== 'gerant' && !(minRole === 'staff' && ROLE_ORDER[p.role]) && p.role !== minRole) return bad(res, 'Accès refusé', 403);
+      const top = p.role === 'superadmin';
+      if (minRole && !top && p.role !== 'gerant' && !(minRole === 'staff' && ROLE_ORDER[p.role]) && p.role !== minRole) return bad(res, 'Accès refusé', 403);
+      if (minRole === 'superadmin' && !top) return bad(res, 'Accès refusé', 403);
       next();
     } catch { bad(res, 'Session expirée', 401); }
   };
   const staff = auth('staff');
   const manager = auth('gerant');
+  const root = auth('superadmin');
 
   app.get('/api/health', (req, res) => res.json({ ok: true }));
 
@@ -41,8 +44,51 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     if (!email || !password) return bad(res, 'E-mail et mot de passe requis');
     const u = await User.findOne({ email: String(email).toLowerCase().trim() });
     if (!u || !(await bcrypt.compare(String(password), u.passwordHash))) return bad(res, 'Identifiants incorrects', 401);
+    if (u.active === false) return bad(res, 'Ce compte est désactivé. Contactez l\'administrateur.', 403);
     const token = jwt.sign({ id: u.id, role: u.role, name: u.name }, SECRET, { expiresIn: '12h' });
     res.json({ token, user: { id: u.id, name: u.name, role: u.role, email: u.email } });
+  }));
+
+  // ---------- Comptes du personnel (super admin uniquement) ----------
+  const ROLES = ['cuisine', 'salle', 'gerant'];
+  const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, active: u.active !== false, createdAt: u.createdAt });
+  const emailOk = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+
+  app.get('/api/users', root, wrap(async (req, res) => res.json((await User.find().sort({ role: 1, name: 1 })).map(pub))));
+
+  app.post('/api/users', root, wrap(async (req, res) => {
+    const { name, email, role, password } = req.body || {};
+    if (!name || !String(name).trim()) return bad(res, 'Le nom est requis');
+    if (!emailOk(String(email || '').trim())) return bad(res, 'Adresse e-mail invalide');
+    if (!ROLES.includes(role)) return bad(res, 'Poste invalide');
+    if (!password || String(password).length < 8) return bad(res, 'Le mot de passe doit faire au moins 8 caractères');
+    const mail = String(email).toLowerCase().trim();
+    if (await User.findOne({ email: mail })) return bad(res, 'Cette adresse e-mail est déjà utilisée', 409);
+    const u = await User.create({ name: String(name).trim(), email: mail, role, passwordHash: await bcrypt.hash(String(password), 10) });
+    res.status(201).json(pub(u));
+  }));
+
+  app.patch('/api/users/:id', root, wrap(async (req, res) => {
+    if (!validId(req.params.id)) return bad(res, 'Compte introuvable', 404);
+    const u = await User.findById(req.params.id);
+    if (!u) return bad(res, 'Compte introuvable', 404);
+    const { name, role, active, password } = req.body || {};
+    if (u.role === 'superadmin' && (role !== undefined || active === false)) return bad(res, 'Le compte super admin ne peut pas être modifié ainsi', 409);
+    if (name !== undefined) { if (!String(name).trim()) return bad(res, 'Le nom est requis'); u.name = String(name).trim(); }
+    if (role !== undefined) { if (!ROLES.includes(role)) return bad(res, 'Poste invalide'); u.role = role; }
+    if (active !== undefined) u.active = !!active;
+    if (password !== undefined && password !== '') { if (String(password).length < 8) return bad(res, 'Le mot de passe doit faire au moins 8 caractères'); u.passwordHash = await bcrypt.hash(String(password), 10); }
+    await u.save();
+    res.json(pub(u));
+  }));
+
+  app.delete('/api/users/:id', root, wrap(async (req, res) => {
+    if (!validId(req.params.id)) return bad(res, 'Compte introuvable', 404);
+    const u = await User.findById(req.params.id);
+    if (!u) return bad(res, 'Compte introuvable', 404);
+    if (u.role === 'superadmin') return bad(res, 'Le compte super admin ne peut pas être supprimé', 409);
+    await u.deleteOne();
+    res.json({ ok: true });
   }));
 
   // ---------- Carte ----------
@@ -112,6 +158,12 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     });
     emit('order:new', order);
     res.status(201).json(order);
+  }));
+
+  // plusieurs commandes d'un coup (« Mon espace » du client)
+  app.post('/api/orders/batch', wrap(async (req, res) => {
+    const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).filter(validId).slice(0, 30);
+    res.json(await Order.find({ _id: { $in: ids } }).sort({ createdAt: -1 }));
   }));
 
   app.get('/api/orders/:id', wrap(async (req, res) => {

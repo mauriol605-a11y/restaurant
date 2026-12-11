@@ -31,7 +31,7 @@ export default function Kitchen() {
   const count = (k) => orders.filter(o => o.status !== 'ready' && (k === 'all' || o.items.some(i => i.station === k))).length;
 
   return (
-    <StaffShell title="Cuisine · Service du soir" current="cuisine" tabs={<div className="tabs">{STATIONS.map(([k, l]) => <button key={k} className={'tab' + (station === k ? ' on' : '')} onClick={() => setStation(k)}>{l}<b>{count(k)}</b></button>)}</div>}>
+    <StaffShell title="Cuisine · Service du soir" tabs={<div className="tabs">{STATIONS.map(([k, l]) => <button key={k} className={'tab' + (station === k ? ' on' : '')} onClick={() => setStation(k)}>{l}<b>{count(k)}</b></button>)}</div>}>
       {err && <div className="err" role="alert">{err}</div>}
       <div className="tickets">
         {!active.length && <div className="glass" style={{ borderRadius: 28, padding: 40, flex: 1, textAlign: 'center', color: '#BDB9AF' }}><div className="h" style={{ fontSize: 28, color: '#fff' }}>Aucun ticket en attente</div>Les nouvelles commandes apparaissent ici en direct.</div>}

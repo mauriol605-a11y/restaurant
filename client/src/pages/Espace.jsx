@@ -1,0 +1,64 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { api, fcfa } from '../api.js';
+import { useLive } from '../useLive.js';
+import { useStore } from '../store.jsx';
+import { Back, StatusPill, hhmm } from '../components.jsx';
+import { BRAND } from '../brand.js';
+
+// « Mon espace » : le tableau de bord du client à sa table.
+export default function Espace() {
+  const { customer, orders: ids, leave } = useStore();
+  const nav = useNavigate();
+  const { state } = useLocation();
+  const [orders, setOrders] = useState(null);
+  const [sent, setSent] = useState('');
+  const [err, setErr] = useState('');
+  const load = useCallback(() => ids.length ? api('/orders/batch', { method: 'POST', body: { ids } }).then(setOrders).catch(e => setErr(e.message)) : setOrders([]), [ids.join(',')]); // eslint-disable-line
+  useEffect(() => { load(); }, [load]);
+  useLive({ orderIds: ids }, { 'order:updated': (o) => setOrders(a => (a || []).map(x => x._id === o._id ? o : x)), connect: load });
+  if (!customer.name) return <Navigate to="/" replace />;
+
+  const call = async (type) => { try { await api('/calls', { method: 'POST', body: { table: Number(customer.table), type, customerName: customer.name } }); setSent(type); } catch (e) { setErr(e.message); } };
+  const list = orders || [];
+  const total = list.reduce((s, o) => s + o.total, 0);
+  const active = list.filter(o => o.status !== 'served').length;
+  const quit = () => { if (confirm('Quitter la table ? Votre panier et vos commandes seront effacés de cet appareil.')) { leave(); nav('/', { replace: true }); } };
+
+  return (
+    <div className="shell"><div className="phone">
+      <div className="dash-hero"><img src="/img/terrasse.jpg" alt="" style={{ objectPosition: '50% 40%' }} />
+        <div className="col" style={{ gap: 14 }}>
+          <div className="row" style={{ justifyContent: 'space-between' }}><Back to="/carte" variant="glass" label="La carte" /><span className="pill" style={{ background: 'rgba(255,255,255,.22)', color: '#fff' }}>{BRAND.name}</span></div>
+          <div><div style={{ opacity: .85, fontSize: 14 }}>Mon espace · Table {customer.table}</div><h1 className="h" style={{ margin: '2px 0 0', fontSize: 'clamp(30px,6vw,40px)', lineHeight: 1.02 }}>Bonjour {customer.name.split(' ')[0]}</h1></div>
+          <div className="row" style={{ gap: 10 }}>
+            <div style={{ flex: 1, background: 'rgba(255,255,255,.16)', borderRadius: 18, padding: '10px 14px' }}><div style={{ fontSize: 12, opacity: .8 }}>Commandes</div><b className="h" style={{ fontSize: 24 }}>{list.length}</b></div>
+            <div style={{ flex: 1, background: 'rgba(255,255,255,.16)', borderRadius: 18, padding: '10px 14px' }}><div style={{ fontSize: 12, opacity: .8 }}>En cours</div><b className="h" style={{ fontSize: 24 }}>{active}</b></div>
+            <div style={{ flex: 3, background: 'rgba(255,255,255,.16)', borderRadius: 18, padding: '10px 14px' }}><div style={{ fontSize: 12, opacity: .8 }}>À régler</div><b className="h" style={{ fontSize: 20, whiteSpace: 'nowrap' }}>{fcfa(total)}</b></div>
+          </div>
+        </div>
+      </div>
+      <div className="page" style={{ paddingTop: 18 }}>
+        {state?.justSent && <div className="ok" role="status">Commande n° {state.justSent} envoyée en cuisine. Vous suivez son avancement ici en direct.</div>}
+        {err && <div className="err" role="alert">{err}</div>}
+        {sent && <div className="ok" role="status">{sent === 'bill' ? 'Addition demandée : un serveur arrive.' : 'Un serveur arrive à votre table.'}</div>}
+        <div className="row" style={{ justifyContent: 'space-between' }}><h2 className="h" style={{ margin: 0, fontSize: 22 }}>Mes commandes</h2><Link to="/carte" className="btn sm red auto">+ Commander</Link></div>
+        {orders === null && <div className="mute">Chargement…</div>}
+        {orders && !list.length && <div className="card mute" style={{ textAlign: 'center', padding: 28 }}>Vous n'avez pas encore commandé.<div style={{ marginTop: 12 }}><Link to="/carte" className="btn soft sm auto" style={{ display: 'inline-flex' }}>Voir la carte</Link></div></div>}
+        <div className="col" style={{ gap: 12 }}>
+          {list.map(o => (
+            <Link key={o._id} to={`/suivi/${o._id}`} className="card col" style={{ gap: 10 }}>
+              <div className="row"><b className="grow">Commande n° {o.number} · {hhmm(o.createdAt)}</b><StatusPill status={o.status} /></div>
+              <div className="row" style={{ gap: 6 }}>{o.items.slice(0, 5).map((l, i) => <span key={i} className="tile" style={{ width: 44, height: 44, borderRadius: 12 }}><img src={l.photo} alt="" /></span>)}<span className="mute grow" style={{ fontSize: 13.5, marginLeft: 6 }}>{o.items.reduce((s, l) => s + l.qty, 0)} article(s)</span><b>{fcfa(o.total)}</b></div>
+            </Link>))}
+        </div>
+        {list.length > 0 && <div className="row wrap" style={{ gap: 10, marginTop: 6 }}>
+          <button className="btn soft" style={{ flex: '1 1 180px' }} onClick={() => call('waiter')}>Appeler un serveur</button>
+          <button className="btn" style={{ flex: '1 1 180px' }} onClick={() => call('bill')}>Demander l'addition</button>
+        </div>}
+        {list.length > 0 && <Link to="/addition" className="btn line">Voir l'addition de ma table</Link>}
+        <button className="back" style={{ alignSelf: 'center', background: 'none', color: 'var(--mute)', textDecoration: 'underline' }} onClick={quit}>Quitter la table</button>
+      </div>
+    </div></div>
+  );
+}

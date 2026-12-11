@@ -26,7 +26,8 @@ export function Provider({ children }) {
   const remove = (i) => setCart(c => c.filter((_, j) => j !== i));
   const total = cart.reduce((s, l) => s + l.price * l.qty, 0);
   const count = cart.reduce((s, l) => s + l.qty, 0);
+  const leave = () => { setCustomer({ name: '', phone: '', table: '' }); setCart([]); setOrders([]); };
   const rememberOrder = (o) => setOrders(a => [o._id, ...a.filter(x => x !== o._id)].slice(0, 20));
-  return <Ctx.Provider value={{ customer, setCustomer, cart, setCart, qty, add, dec, remove, total, count, orders, rememberOrder }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ customer, setCustomer, cart, setCart, qty, add, dec, remove, total, count, orders, rememberOrder, leave }}>{children}</Ctx.Provider>;
 }
 export const useStore = () => useContext(Ctx);

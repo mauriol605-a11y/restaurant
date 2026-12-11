@@ -1,0 +1,61 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { api, fcfa } from '../api.js';
+import AdminLayout from './AdminLayout.jsx';
+
+const CATS = ['Entrées', 'Plats', 'Desserts', 'Boissons'];
+const STATIONS = ['chaud', 'froid', 'dessert', 'bar'];
+const ALL = ['Lait', 'Gluten', 'Fruits à coque', 'Œufs', 'Poisson', 'Arachides'];
+const PHOTOS = ['akara', 'brochette', 'alloco', 'poulet', 'capitaine', 'poisson', 'igname', 'graine', 'riz', 'ananas', 'fruits', 'bissap', 'jus'];
+const EMPTY = { name: '', description: '', price: '', category: 'Plats', station: 'chaud', photo: '/img/poulet.jpg', allergens: [], available: true, featured: false };
+
+export default function CarteAdmin() {
+  const [dishes, setDishes] = useState([]);
+  const [cat, setCat] = useState('Plats');
+  const [edit, setEdit] = useState(null);
+  const [err, setErr] = useState('');
+  const load = useCallback(() => api('/menu').then(setDishes).catch(e => setErr(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+  const toggle = async (d) => { try { await api(`/dishes/${d._id}/availability`, { method: 'PATCH', body: { available: !d.available }, auth: true }); load(); } catch (e) { setErr(e.message); } };
+  const save = async (e) => {
+    e.preventDefault(); setErr('');
+    const price = Math.round(Number(String(edit.price).replace(/\s/g, '').replace(',', '.')));
+    if (!edit.name.trim() || !(price >= 0) || Number.isNaN(price)) return setErr('Un nom et un prix en FCFA sont requis.');
+    try { await api(edit._id ? `/dishes/${edit._id}` : '/dishes', { method: edit._id ? 'PUT' : 'POST', body: { ...edit, price }, auth: true }); setEdit(null); load(); } catch (e2) { setErr(e2.message); }
+  };
+  const del = async () => { if (!edit._id || !confirm(`Supprimer « ${edit.name} » ?`)) return; try { await api(`/dishes/${edit._id}`, { method: 'DELETE', auth: true }); setEdit(null); load(); } catch (e) { setErr(e.message); } };
+  const set = (k) => (e) => setEdit({ ...edit, [k]: e.target.value });
+
+  return (
+    <AdminLayout active="carte" title="La carte" subtitle="Les changements apparaissent tout de suite chez les clients." image="poulet2" action={<button className="btn red auto" onClick={() => setEdit({ ...EMPTY, category: cat })}>+ Ajouter un plat</button>}>
+      {err && <div className="err" role="alert">{err}</div>}
+      <div className="row wrap" style={{ alignItems: 'flex-start', gap: 18 }}>
+        <div className="col" style={{ flex: '2 1 460px', minWidth: 0 }}>
+          <div className="tabs">{CATS.map(c => <button key={c} className="btn sm" style={{ background: cat === c ? 'var(--ink)' : '#fff', color: cat === c ? '#fff' : 'var(--ink)', border: '1px solid var(--line)' }} onClick={() => setCat(c)}>{c}</button>)}</div>
+          <div className="panel" style={{ padding: 0 }}>
+            {dishes.filter(d => d.category === cat).map(d => (
+              <div key={d._id} className="dishrow" style={{ background: edit?._id === d._id ? 'var(--sand)' : undefined }}>
+                <div className="tile" style={{ width: 56, height: 56, borderRadius: 14 }}><img src={d.photo} alt="" /></div>
+                <button className="grow" style={{ background: 'none', border: 0, padding: 0, fontWeight: 700, textAlign: 'left', minWidth: 140 }} onClick={() => setEdit({ ...d })}>{d.name}<div className="mute" style={{ fontSize: 13, fontWeight: 500 }}>{fcfa(d.price)}</div></button>
+                <span style={{ fontSize: 13, fontWeight: 700, color: d.available ? 'var(--green)' : 'var(--mute)' }}>{d.available ? 'Disponible' : 'Épuisé'}</span>
+                <button className={'sw' + (d.available ? ' on' : '')} onClick={() => toggle(d)} role="switch" aria-checked={d.available} aria-label={`${d.name} disponible`} />
+              </div>))}
+            {!dishes.some(d => d.category === cat) && <div className="mute" style={{ padding: 20 }}>Aucun plat dans cette catégorie.</div>}
+          </div>
+        </div>
+        {edit && <form className="panel col" style={{ flex: '1 1 320px' }} onSubmit={save}>
+          <div className="row"><span className="h grow" style={{ fontSize: 20 }}>{edit._id ? 'Modifier le plat' : 'Nouveau plat'}</span><button type="button" className="back" onClick={() => setEdit(null)}><span aria-hidden="true">←</span>Retour</button></div>
+          <div style={{ height: 150, borderRadius: 18, overflow: 'hidden' }}><img src={edit.photo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /></div>
+          <div className="row wrap" style={{ gap: 6 }}>{PHOTOS.map(p => <button type="button" key={p} onClick={() => setEdit({ ...edit, photo: `/img/${p}.jpg` })} className="tile" style={{ width: 40, height: 40, borderRadius: 10, padding: 0, border: edit.photo === `/img/${p}.jpg` ? '2px solid var(--ink)' : '2px solid transparent' }} aria-label={`Photo ${p}`}><img src={`/img/${p}.jpg`} alt="" /></button>)}</div>
+          <label className="col" style={{ gap: 6 }}><span className="lbl">Nom</span><input className="in" value={edit.name} onChange={set('name')} /></label>
+          <div className="row"><label className="col grow" style={{ gap: 6 }}><span className="lbl">Prix (FCFA)</span><input className="in" value={edit.price} onChange={set('price')} inputMode="numeric" /></label>
+            <label className="col grow" style={{ gap: 6 }}><span className="lbl">Catégorie</span><select className="in" value={edit.category} onChange={set('category')}>{CATS.map(c => <option key={c}>{c}</option>)}</select></label></div>
+          <label className="col" style={{ gap: 6 }}><span className="lbl">Poste en cuisine</span><select className="in" value={edit.station} onChange={set('station')}>{STATIONS.map(c => <option key={c}>{c}</option>)}</select></label>
+          <label className="col" style={{ gap: 6 }}><span className="lbl">Description</span><textarea className="in" value={edit.description} onChange={set('description')} /></label>
+          <div><div className="lbl" style={{ marginBottom: 8 }}>Allergènes</div><div className="row wrap" style={{ gap: 8 }}>{ALL.map(a => { const on = edit.allergens.includes(a); return <button type="button" key={a} className="btn sm" style={{ height: 36, background: on ? 'var(--ink)' : 'var(--sand)', color: on ? '#fff' : 'var(--ink)' }} onClick={() => setEdit({ ...edit, allergens: on ? edit.allergens.filter(x => x !== a) : [...edit.allergens, a] })}>{a}</button>; })}</div></div>
+          <label className="row" style={{ gap: 8 }}><input type="checkbox" checked={edit.featured} onChange={e => setEdit({ ...edit, featured: e.target.checked })} /> Suggestion du chef</label>
+          <div className="row"><button className="btn red" style={{ flex: 1 }}>Enregistrer</button>{edit._id && <button type="button" className="btn line sm" onClick={del}>Supprimer</button>}</div>
+        </form>}
+      </div>
+    </AdminLayout>
+  );
+}

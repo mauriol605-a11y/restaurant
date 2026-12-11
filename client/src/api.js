@@ -1,6 +1,6 @@
 import { io } from 'socket.io-client';
 
-export const euro = (c) => (c / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
+export const fcfa = (n) => Math.round(n).toLocaleString('fr-FR').replace(/[\u202f\u00a0]/g, ' ') + ' FCFA';
 export const getStaff = () => { try { return JSON.parse(localStorage.getItem('staff') || 'null'); } catch { return null; } };
 export const setStaff = (s) => (s ? localStorage.setItem('staff', JSON.stringify(s)) : localStorage.removeItem('staff'));
 

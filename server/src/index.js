@@ -22,9 +22,10 @@ const httpServer = http.createServer((req, res) => app(req, res));
 const io = new Server(httpServer, { cors: { origin: '*' } });
 io.on('connection', (socket) => {
   socket.join('all');
-  const { token, orderId } = socket.handshake.auth || {};
+  const { token, orderId, orderIds } = socket.handshake.auth || {};
   if (token) { try { jwt.verify(token, SECRET); socket.join('staff'); } catch { /* ignoré */ } }
   if (orderId) socket.join(`order:${orderId}`);
+  if (Array.isArray(orderIds)) orderIds.slice(0, 30).forEach((id) => socket.join(`order:${id}`));
 });
 
 app = createApp({ io, publicUrl: process.env.PUBLIC_URL || 'http://localhost:5173' });

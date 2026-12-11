@@ -2,3 +2,7 @@ node_modules
 client/dist
 server/data
 .env
+dev.log
+.claude/
+test.log
+restaurant/

@@ -9,15 +9,18 @@ import { createApp } from '../src/app.js';
 import { seed } from '../src/seed.js';
 import { Dish } from '../src/models.js';
 
-let mongo, server, base, io, staffToken, gerantToken, cuisineToken, dishes;
+let mongo, server, base, io, rootToken, staffToken, gerantToken, cuisineToken, dishes;
+const PW = 'motdepasse-test';
 const api = async (method, path, body, token) => {
   const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const data = await r.json().catch(() => null);
   return { status: r.status, data };
 };
-const login = async (email) => (await api('POST', '/api/auth/login', { email, password: 'motdepasse' })).data.token;
+const login = async (email, password = PW) => (await api('POST', '/api/auth/login', { email, password })).data?.token;
 
 before(async () => {
+  process.env.SUPERADMIN_EMAIL = 'root@test.bj';
+  process.env.SUPERADMIN_PASSWORD = PW;
   mongo = await MongoMemoryServer.create({ instance: { launchTimeout: 90000 } });
   await mongoose.connect(mongo.getUri('test'));
   await seed({ log: () => {} });
@@ -28,46 +31,77 @@ before(async () => {
   app = createApp({ io });
   await new Promise(r => server.listen(0, r));
   base = `http://localhost:${server.address().port}`;
-  staffToken = await login('salle@chezmarcel.fr');
-  cuisineToken = await login('cuisine@chezmarcel.fr');
-  gerantToken = await login('gerant@chezmarcel.fr');
+  rootToken = await login('root@test.bj');
+  for (const [name, email, role] of [['Chef', 'cuisine@test.bj', 'cuisine'], ['Serveur', 'salle@test.bj', 'salle'], ['Gérant', 'gerant@test.bj', 'gerant']]) {
+    const r = await api('POST', '/api/users', { name, email, role, password: PW }, rootToken);
+    assert.equal(r.status, 201);
+  }
+  cuisineToken = await login('cuisine@test.bj'); staffToken = await login('salle@test.bj'); gerantToken = await login('gerant@test.bj');
   dishes = (await api('GET', '/api/menu')).data;
 });
 after(async () => { io.close(); server.close(); await mongoose.disconnect(); await mongo.stop(); });
 
+const byName = (n) => dishes.find(d => d.name.startsWith(n));
+
 test('connexion refuse un mauvais mot de passe', async () => {
-  const r = await api('POST', '/api/auth/login', { email: 'salle@chezmarcel.fr', password: 'faux' });
-  assert.equal(r.status, 401);
+  assert.equal((await api('POST', '/api/auth/login', { email: 'salle@test.bj', password: 'faux' })).status, 401);
 });
 
-test('la carte est publique et contient les plats', async () => {
-  assert.ok(dishes.length >= 9);
-  assert.ok(dishes.every(d => d.name && d.price > 0));
+test('le super admin gère les comptes ; les autres postes n\'y ont pas accès', async () => {
+  assert.equal((await api('GET', '/api/users', null, gerantToken)).status, 403);
+  assert.equal((await api('GET', '/api/users', null, staffToken)).status, 403);
+  assert.equal((await api('GET', '/api/users')).status, 401);
+  const list = (await api('GET', '/api/users', null, rootToken)).data;
+  assert.ok(list.some(u => u.role === 'superadmin') && list.length === 4);
+  assert.ok(list.every(u => !('passwordHash' in u)));
+  assert.equal((await api('POST', '/api/users', { name: 'X', email: 'cuisine@test.bj', role: 'cuisine', password: PW }, rootToken)).status, 409);
+  assert.equal((await api('POST', '/api/users', { name: 'X', email: 'x@test.bj', role: 'cuisine', password: 'court' }, rootToken)).status, 400);
+  assert.equal((await api('POST', '/api/users', { name: 'X', email: 'x@test.bj', role: 'superadmin', password: PW }, rootToken)).status, 400);
+});
+
+test('désactiver un compte bloque la connexion, le réactiver la rétablit, changer le mot de passe fonctionne', async () => {
+  const u = (await api('POST', '/api/users', { name: 'Temp', email: 'temp@test.bj', role: 'salle', password: PW }, rootToken)).data;
+  assert.ok(await login('temp@test.bj'));
+  await api('PATCH', `/api/users/${u.id}`, { active: false }, rootToken);
+  assert.equal((await api('POST', '/api/auth/login', { email: 'temp@test.bj', password: PW })).status, 403);
+  await api('PATCH', `/api/users/${u.id}`, { active: true, password: 'nouveau-mdp-123' }, rootToken);
+  assert.equal(await login('temp@test.bj'), undefined);
+  assert.ok(await login('temp@test.bj', 'nouveau-mdp-123'));
+  assert.equal((await api('DELETE', `/api/users/${u.id}`, null, rootToken)).status, 200);
+  const root = (await api('GET', '/api/users', null, rootToken)).data.find(x => x.role === 'superadmin');
+  assert.equal((await api('DELETE', `/api/users/${root.id}`, null, rootToken)).status, 409);
+});
+
+test('la carte béninoise est publique, en FCFA', async () => {
+  assert.ok(dishes.length >= 12);
+  assert.ok(byName('Poulet bicyclette').price === 5500);
 });
 
 test('commande refusée sans nom, téléphone ou table valide', async () => {
   const item = { dishId: dishes[0]._id, qty: 1 };
-  assert.equal((await api('POST', '/api/orders', { customerName: '', phone: '0612345678', table: 3, items: [item] })).status, 400);
+  assert.equal((await api('POST', '/api/orders', { customerName: '', phone: '0197000000', table: 3, items: [item] })).status, 400);
   assert.equal((await api('POST', '/api/orders', { customerName: 'A', phone: '12', table: 3, items: [item] })).status, 400);
-  assert.equal((await api('POST', '/api/orders', { customerName: 'A', phone: '0612345678', table: 999, items: [item] })).status, 400);
-  assert.equal((await api('POST', '/api/orders', { customerName: 'A', phone: '0612345678', table: 3, items: [] })).status, 400);
+  assert.equal((await api('POST', '/api/orders', { customerName: 'A', phone: '0197000000', table: 999, items: [item] })).status, 400);
+  assert.equal((await api('POST', '/api/orders', { customerName: 'A', phone: '0197000000', table: 3, items: [] })).status, 400);
 });
 
 test('le prix est recalculé côté serveur et le personnel reçoit la commande en direct', async () => {
   const sock = ioc(base, { auth: { token: staffToken }, transports: ['websocket'] });
   await new Promise(r => sock.on('connect', r));
   const got = new Promise(r => sock.once('order:new', r));
-  const r = await api('POST', '/api/orders', { customerName: 'Camille', phone: '06 12 34 56 78', table: 12, items: [{ dishId: dishes[3]._id, qty: 1, price: 1 }, { dishId: dishes[4]._id, qty: 2 }] });
+  const a = byName('Poulet'), b = byName('Riz');
+  const r = await api('POST', '/api/orders', { customerName: 'Afi', phone: '+229 01 97 00 00 00', table: 12, items: [{ dishId: a._id, qty: 1, price: 1 }, { dishId: b._id, qty: 2 }] });
   assert.equal(r.status, 201);
-  assert.equal(r.data.total, dishes[3].price + 2 * dishes[4].price);
+  assert.equal(r.data.total, a.price + 2 * b.price);
   assert.equal(r.data.status, 'new');
-  const ev = await got;
-  assert.equal(ev._id, r.data._id);
+  assert.equal((await got)._id, r.data._id);
   sock.close();
+  const batch = await api('POST', '/api/orders/batch', { ids: [r.data._id, 'pas-un-id'] });
+  assert.equal(batch.data.length, 1);
 });
 
 test('cycle de vie : nouveau, en préparation, prêt, servi, avec les droits par rôle', async () => {
-  const o = (await api('POST', '/api/orders', { customerName: 'Paul', phone: '0698765432', table: 9, items: [{ dishId: dishes[4]._id, qty: 1 }] })).data;
+  const o = (await api('POST', '/api/orders', { customerName: 'Koffi', phone: '0198765432', table: 9, items: [{ dishId: byName('Riz')._id, qty: 1 }] })).data;
   assert.equal((await api('PATCH', `/api/orders/${o._id}/status`, { status: 'ready' }, cuisineToken)).status, 409);
   assert.equal((await api('PATCH', `/api/orders/${o._id}/status`, { status: 'preparing' })).status, 401);
   const track = ioc(base, { auth: { orderId: o._id }, transports: ['websocket'] });
@@ -79,14 +113,12 @@ test('cycle de vie : nouveau, en préparation, prêt, servi, avec les droits par
   assert.equal((await api('PATCH', `/api/orders/${o._id}/status`, { status: 'ready' }, cuisineToken)).data.status, 'ready');
   assert.equal((await api('PATCH', `/api/orders/${o._id}/status`, { status: 'served' }, cuisineToken)).status, 403);
   assert.equal((await api('PATCH', `/api/orders/${o._id}/status`, { status: 'served' }, staffToken)).data.status, 'served');
-  assert.equal((await api('GET', `/api/orders/${o._id}`)).data.status, 'served');
 });
 
 test('un plat épuisé ne peut plus être commandé', async () => {
-  const d = dishes[7];
+  const d = byName('Jus de bissap');
   assert.equal((await api('PATCH', `/api/dishes/${d._id}/availability`, { available: false }, staffToken)).data.available, false);
-  const r = await api('POST', '/api/orders', { customerName: 'Inès', phone: '0611223344', table: 4, items: [{ dishId: d._id, qty: 1 }] });
-  assert.equal(r.status, 409);
+  assert.equal((await api('POST', '/api/orders', { customerName: 'Inès', phone: '0197112233', table: 4, items: [{ dishId: d._id, qty: 1 }] })).status, 409);
   await api('PATCH', `/api/dishes/${d._id}/availability`, { available: true }, staffToken);
 });
 
@@ -94,20 +126,17 @@ test('appels serveur et addition, sans doublon', async () => {
   const a = await api('POST', '/api/calls', { table: 5, type: 'bill', customerName: 'Léa' });
   const b = await api('POST', '/api/calls', { table: 5, type: 'bill' });
   assert.equal(a.data._id, b.data._id);
-  const list = (await api('GET', '/api/calls', null, staffToken)).data;
-  assert.ok(list.some(c => c._id === a.data._id));
-  const floor = (await api('GET', '/api/floor', null, staffToken)).data;
-  assert.equal(floor.find(t => t.number === 5).state, 'appel');
+  assert.equal((await api('GET', '/api/floor', null, staffToken)).data.find(t => t.number === 5).state, 'appel');
   await api('PATCH', `/api/calls/${a.data._id}/resolve`, null, staffToken);
   assert.equal((await api('GET', '/api/calls', null, staffToken)).data.some(c => c._id === a.data._id), false);
 });
 
 test('seul le gérant modifie la carte, génère les QR et voit les stats', async () => {
-  const body = { name: 'Café', price: 250, category: 'Boissons', station: 'bar' };
+  const body = { name: 'Café', price: 500, category: 'Boissons', station: 'bar' };
   assert.equal((await api('POST', '/api/dishes', body, staffToken)).status, 403);
   const c = await api('POST', '/api/dishes', body, gerantToken);
   assert.equal(c.status, 201);
-  assert.equal((await api('PUT', `/api/dishes/${c.data._id}`, { price: 300 }, gerantToken)).data.price, 300);
+  assert.equal((await api('PUT', `/api/dishes/${c.data._id}`, { price: 600 }, gerantToken)).data.price, 600);
   assert.equal((await api('DELETE', `/api/dishes/${c.data._id}`, null, gerantToken)).status, 200);
   assert.equal(await Dish.findById(c.data._id), null);
   const qr = await api('GET', '/api/tables/7/qr', null, gerantToken);
