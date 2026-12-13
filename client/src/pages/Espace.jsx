@@ -3,7 +3,7 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { api, fcfa } from '../api.js';
 import { useLive } from '../useLive.js';
 import { useStore } from '../store.jsx';
-import { Back, StatusPill, hhmm } from '../components.jsx';
+import { Back, CallButtons, Icon, StatusPill, hhmm } from '../components.jsx';
 import { BRAND } from '../brand.js';
 
 // « Mon espace » : le tableau de bord du client à sa table.
@@ -42,7 +42,7 @@ export default function Espace() {
         {state?.justSent && <div className="ok" role="status">Commande n° {state.justSent} envoyée en cuisine. Vous suivez son avancement ici en direct.</div>}
         {err && <div className="err" role="alert">{err}</div>}
         {sent && <div className="ok" role="status">{sent === 'bill' ? 'Addition demandée : un serveur arrive.' : 'Un serveur arrive à votre table.'}</div>}
-        <div className="sec-title"><h2 className="h">Mes commandes</h2><Link to="/carte" className="pill-btn">+ Commander</Link></div>
+        <div className="sec-title"><h2 className="h">Mes commandes</h2><Link to="/carte" className="pill-btn"><Icon name="plus" size={18} stroke={2.6} />Commander</Link></div>
         {orders === null && <div className="mute">Chargement…</div>}
         {orders && !list.length && <div className="card mute" style={{ textAlign: 'center', padding: 28 }}>Vous n'avez pas encore commandé.<div style={{ marginTop: 12 }}><Link to="/carte" className="btn soft sm auto" style={{ display: 'inline-flex' }}>Voir la carte</Link></div></div>}
         <div className="col" style={{ gap: 12 }}>
@@ -52,13 +52,11 @@ export default function Espace() {
               <div className="row" style={{ gap: 6 }}>{o.items.slice(0, 5).map((l, i) => <span key={i} className="tile" style={{ width: 44, height: 44, borderRadius: 12 }}><img src={l.photo} alt="" /></span>)}<span className="mute grow" style={{ fontSize: 13.5, marginLeft: 6 }}>{o.items.reduce((s, l) => s + l.qty, 0)} article(s)</span><b>{fcfa(o.total)}</b></div>
             </Link>))}
         </div>
-        {list.length > 0 && <div className="acts">
-          <button className="act t" onClick={() => call('waiter')}><img src="/img/serveuse.jpg" alt="" /><span className="ic">🔔</span><b>Appeler un serveur</b><small>Il arrive à votre table</small></button>
-          <button className="act o" onClick={() => call('bill')}><img src="/img/tablette.jpg" alt="" /><span className="ic">🧾</span><b>Demander l'addition</b><small>Réglez à la fin du repas</small></button>
-        </div>}
-        {list.length > 0 && <Link to="/addition" className="bill-link"><img src="/img/terrasse.jpg" alt="" /><span>Voir l'addition de ma table</span><span aria-hidden="true">→</span></Link>}
+        {list.length > 0 && <CallButtons sent={sent} onCall={call} onReset={() => setSent('')} />}
+        {list.length > 0 && <Link to="/addition" className="bill-link"><img src="/img/terrasse.jpg" alt="" /><span>Voir l'addition de ma table</span><span><Icon name="arrow" size={22} /></span></Link>}
         <button className="quit" onClick={quit}>Quitter la table</button>
       </div>
     </div></div>
   );
 }
+

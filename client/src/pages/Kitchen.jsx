@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { useLive, useTick } from '../useLive.js';
 import { StaffShell, mins, mmss } from './Staff.jsx';
+import { Icon } from '../components.jsx';
 
 const LIMIT = 15 * 60; // 15 min = ticket « en retard »
 const STATIONS = [['all', 'Tous'], ['chaud', 'Chaud'], ['froid', 'Froid'], ['dessert', 'Desserts'], ['bar', 'Bar']];
@@ -53,7 +54,7 @@ export default function Kitchen() {
                   <div style={{ position: 'relative', flex: 'none' }}><div className="tile" style={{ width: 54, height: 54, borderRadius: 15 }}><img src={i.photo} alt="" /></div><span className="q">{i.qty}</span></div>
                   <div><div style={{ fontSize: 16.5, fontWeight: 700, lineHeight: 1.2 }}>{i.name}</div>{i.note && <div style={{ fontSize: 13, color: ALLERGY.test(i.note) ? '#FFB3A9' : '#BDB9AF', marginTop: 2 }}>{i.note}</div>}</div>
                 </div>))}</div>
-              {o.note && <div className={ALLERGY.test(o.note) ? 'warn' : ''} style={ALLERGY.test(o.note) ? null : { color: '#BDB9AF', fontSize: 13.5 }}>{ALLERGY.test(o.note) ? '⚠ ' : 'Remarque : '}{o.note}</div>}
+              {o.note && <div className={ALLERGY.test(o.note) ? 'warn' : ''} style={ALLERGY.test(o.note) ? null : { color: '#BDB9AF', fontSize: 13.5 }}>{ALLERGY.test(o.note) ? <><Icon name="alert" size={15} /> </> : 'Remarque : '}{o.note}</div>}
               <button className={'btn ' + (o.status === 'new' ? 'red' : 'white')} style={{ marginTop: 'auto' }} onClick={() => advance(o)}>{o.status === 'new' ? 'Lancer la préparation' : 'Plat prêt ✓'}</button>
             </div>
           );

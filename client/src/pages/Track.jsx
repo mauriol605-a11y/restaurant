@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, fcfa } from '../api.js';
 import { useLive } from '../useLive.js';
-import { Back, hhmm } from '../components.jsx';
+import { Back, CallButtons, hhmm } from '../components.jsx';
 
 const STEPS = [['new', 'Commande reçue'], ['preparing', 'En préparation'], ['ready', 'Prête, un serveur arrive'], ['served', 'Servie à votre table']];
 const TITLES = { new: 'Bien reçu !', preparing: 'En cuisine, ça mijote.', ready: 'Votre plat est prêt !', served: 'Bon appétit !' };
@@ -40,7 +40,7 @@ export default function Track() {
         <div className="row" style={{ borderTop: '1px solid var(--line)', paddingTop: 8 }}><span className="grow mute">Total</span><b className="h" style={{ fontSize: 22 }}>{fcfa(o.total)}</b></div>
       </div>
       {sent && <div className="ok" role="status">{sent === 'bill' ? 'Addition demandée : un serveur arrive.' : 'Un serveur arrive à votre table.'}</div>}
-      <div className="row wrap"><button className="btn soft" style={{ flex: '1 1 160px' }} onClick={() => call('waiter')}>Appeler un serveur</button><button className="btn red" style={{ flex: '1 1 160px' }} onClick={() => call('bill')}>Demander l'addition</button></div>
+      <CallButtons sent={sent} onCall={call} onReset={() => setSent('')} />
       <Link to="/carte" className="btn line">Ajouter des plats</Link>
     </Wrap>
   );

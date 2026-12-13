@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { api, fcfa } from '../api.js';
 import { useStore } from '../store.jsx';
-import { Back } from '../components.jsx';
+import { Back, Icon } from '../components.jsx';
 
 export default function Cart() {
   const { customer, setCustomer, cart, setCart, remove, total, count, rememberOrder } = useStore();
@@ -34,7 +34,7 @@ export default function Cart() {
 
       <div className="cart-body">
         {cart.length === 0 ? (
-          <div className="empty"><div className="big-ic">🍕</div><b>Votre panier est vide</b><span className="mute">Choisissez vos plats sur la carte.</span><Link to="/carte" className="btn red auto" style={{ marginTop: 6 }}>Voir la carte</Link></div>
+          <div className="empty"><div className="big-ic"><Icon name="bag" size={34} /></div><b>Votre panier est vide</b><span className="mute">Choisissez vos plats sur la carte.</span><Link to="/carte" className="btn red auto" style={{ marginTop: 6 }}>Voir la carte</Link></div>
         ) : (
           <div className="col" style={{ gap: 12 }}>
             {cart.map((l, i) => (
@@ -46,13 +46,13 @@ export default function Cart() {
                   <div className="price">{fcfa(l.price * l.qty)}</div>
                 </div>
                 <div className="qty" role="group" aria-label={`Quantité ${l.name}`}>
-                  <button onClick={() => l.qty > 1 ? setQty(i, -1) : remove(i)} aria-label="Moins">{l.qty > 1 ? '−' : '🗑'}</button>
+                  <button onClick={() => l.qty > 1 ? setQty(i, -1) : remove(i)} aria-label="Moins"><Icon name={l.qty > 1 ? 'minus' : 'trash'} size={17} stroke={2.6} /></button>
                   <b>{l.qty}</b>
-                  <button onClick={() => setQty(i, 1)} aria-label="Plus">+</button>
+                  <button onClick={() => setQty(i, 1)} aria-label="Plus"><Icon name="plus" size={17} stroke={2.6} /></button>
                 </div>
               </div>
             ))}
-            <Link to="/carte" className="add-more">+ Ajouter un autre plat</Link>
+            <Link to="/carte" className="add-more"><Icon name="plus" size={18} stroke={2.6} />Ajouter un autre plat</Link>
           </div>
         )}
 
@@ -72,7 +72,7 @@ export default function Cart() {
                 <span className="pill glassy">Table {customer.table}</span>
               </div>
               {err && <div className="err" role="alert">{err}</div>}
-              <button className="send" disabled={!cart.length || busy} onClick={send}>{busy ? 'Envoi en cours…' : <>Envoyer en cuisine <span aria-hidden="true">→</span></>}</button>
+              <button className="send" disabled={!cart.length || busy} onClick={send}>{busy ? 'Envoi en cours…' : <>Envoyer en cuisine <Icon name="arrow" size={22} /></>}</button>
             </div>
           </section>
         </>}
@@ -80,4 +80,5 @@ export default function Cart() {
     </div></div></div>
   );
 }
+
 
