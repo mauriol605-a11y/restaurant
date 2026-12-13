@@ -13,7 +13,7 @@ const dishSchema = new Schema({
   name: { type: String, required: true, trim: true },
   description: { type: String, default: '' },
   price: { type: Number, required: true, min: 0 }, // en centimes
-  category: { type: String, enum: ['Entrées', 'Plats', 'Desserts', 'Boissons'], required: true },
+  category: { type: String, enum: ['Pizzas', 'Pâtes', 'Burgers', 'Glaces', 'Boissons'], required: true },
   photo: { type: String, default: '' },
   available: { type: Boolean, default: true },
   featured: { type: Boolean, default: false },

@@ -2,15 +2,15 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { api, fcfa } from '../api.js';
 import AdminLayout from './AdminLayout.jsx';
 
-const CATS = ['Entrées', 'Plats', 'Desserts', 'Boissons'];
+const CATS = ['Pizzas', 'Pâtes', 'Burgers', 'Glaces', 'Boissons'];
 const STATIONS = ['chaud', 'froid', 'dessert', 'bar'];
 const ALL = ['Lait', 'Gluten', 'Fruits à coque', 'Œufs', 'Poisson', 'Arachides'];
 const PHOTOS = ['akara', 'brochette', 'alloco', 'poulet', 'capitaine', 'poisson', 'igname', 'graine', 'riz', 'ananas', 'fruits', 'bissap', 'jus'];
-const EMPTY = { name: '', description: '', price: '', category: 'Plats', station: 'chaud', photo: '/img/poulet.jpg', allergens: [], available: true, featured: false };
+const EMPTY = { name: '', description: '', price: '', category: 'Pizzas', station: 'chaud', photo: '/img/pizza3.jpg', allergens: [], available: true, featured: false };
 
 export default function CarteAdmin() {
   const [dishes, setDishes] = useState([]);
-  const [cat, setCat] = useState('Plats');
+  const [cat, setCat] = useState('Pizzas');
   const [edit, setEdit] = useState(null);
   const [err, setErr] = useState('');
   const load = useCallback(() => api('/menu').then(setDishes).catch(e => setErr(e.message)), []);
@@ -26,7 +26,7 @@ export default function CarteAdmin() {
   const set = (k) => (e) => setEdit({ ...edit, [k]: e.target.value });
 
   return (
-    <AdminLayout active="carte" title="La carte" subtitle="Les changements apparaissent tout de suite chez les clients." image="poulet2" action={<button className="btn red auto" onClick={() => setEdit({ ...EMPTY, category: cat })}>+ Ajouter un plat</button>}>
+    <AdminLayout active="carte" title="La carte" subtitle="Les changements apparaissent tout de suite chez les clients." image="pizza2" action={<button className="btn red auto" onClick={() => setEdit({ ...EMPTY, category: cat })}>+ Ajouter un plat</button>}>
       {err && <div className="err" role="alert">{err}</div>}
       <div className="row wrap" style={{ alignItems: 'flex-start', gap: 18 }}>
         <div className="col" style={{ flex: '2 1 460px', minWidth: 0 }}>

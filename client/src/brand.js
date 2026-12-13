@@ -1,2 +1,2 @@
-export const BRAND = { name: 'Chez Mama Afi', city: 'Cotonou, Bénin', product: 'tablo' };
+export const BRAND = { name: 'Ci Gusta', city: 'Cotonou, Bénin', product: 'tablo', tagline: 'Glacier · Pizzeria · Cuisine italienne' };
 export const DEMO_TABLE = 12;

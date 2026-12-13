@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
-export const Logo = ({ color, size = 24 }) => <span className="h logo" style={{ fontSize: size, ...(color ? { color } : null) }}><i />tablo</span>;
+export const Logo = ({ color, size = 46 }) => <span className={color ? 'logo-chip' : undefined}><img className="logo-img" src="/brand/ci-gusta.webp" alt="Ci Gusta" style={{ height: color ? undefined : size }} /></span>;
 
 export function Back({ to, label = 'Retour', variant = '' }) {
   const nav = useNavigate();

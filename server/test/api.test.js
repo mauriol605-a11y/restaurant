@@ -72,9 +72,9 @@ test('désactiver un compte bloque la connexion, le réactiver la rétablit, cha
   assert.equal((await api('DELETE', `/api/users/${root.id}`, null, rootToken)).status, 409);
 });
 
-test('la carte béninoise est publique, en FCFA', async () => {
+test('la carte Ci Gusta est publique, en FCFA', async () => {
   assert.ok(dishes.length >= 12);
-  assert.ok(byName('Poulet bicyclette').price === 5500);
+  assert.ok(byName('Pizza Margherita').price === 5000);
 });
 
 test('commande refusée sans nom, téléphone ou table valide', async () => {
@@ -89,7 +89,7 @@ test('le prix est recalculé côté serveur et le personnel reçoit la commande 
   const sock = ioc(base, { auth: { token: staffToken }, transports: ['websocket'] });
   await new Promise(r => sock.on('connect', r));
   const got = new Promise(r => sock.once('order:new', r));
-  const a = byName('Poulet'), b = byName('Riz');
+  const a = byName('Pizza Margherita'), b = byName('Café espresso');
   const r = await api('POST', '/api/orders', { customerName: 'Afi', phone: '+229 01 97 00 00 00', table: 12, items: [{ dishId: a._id, qty: 1, price: 1 }, { dishId: b._id, qty: 2 }] });
   assert.equal(r.status, 201);
   assert.equal(r.data.total, a.price + 2 * b.price);
@@ -101,7 +101,7 @@ test('le prix est recalculé côté serveur et le personnel reçoit la commande 
 });
 
 test('cycle de vie : nouveau, en préparation, prêt, servi, avec les droits par rôle', async () => {
-  const o = (await api('POST', '/api/orders', { customerName: 'Koffi', phone: '0198765432', table: 9, items: [{ dishId: byName('Riz')._id, qty: 1 }] })).data;
+  const o = (await api('POST', '/api/orders', { customerName: 'Koffi', phone: '0198765432', table: 9, items: [{ dishId: byName('Spaghetti')._id, qty: 1 }] })).data;
   assert.equal((await api('PATCH', `/api/orders/${o._id}/status`, { status: 'ready' }, cuisineToken)).status, 409);
   assert.equal((await api('PATCH', `/api/orders/${o._id}/status`, { status: 'preparing' })).status, 401);
   const track = ioc(base, { auth: { orderId: o._id }, transports: ['websocket'] });
@@ -116,7 +116,7 @@ test('cycle de vie : nouveau, en préparation, prêt, servi, avec les droits par
 });
 
 test('un plat épuisé ne peut plus être commandé', async () => {
-  const d = byName('Jus de bissap');
+  const d = byName('Café glacé');
   assert.equal((await api('PATCH', `/api/dishes/${d._id}/availability`, { available: false }, staffToken)).data.available, false);
   assert.equal((await api('POST', '/api/orders', { customerName: 'Inès', phone: '0197112233', table: 4, items: [{ dishId: d._id, qty: 1 }] })).status, 409);
   await api('PATCH', `/api/dishes/${d._id}/availability`, { available: true }, staffToken);

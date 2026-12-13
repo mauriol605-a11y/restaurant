@@ -4,22 +4,23 @@ import { User, Dish, Counter } from './models.js';
 
 // Prix en FCFA (franc CFA, sans décimales).
 export const DISHES = [
-  { name: 'Beignets de haricot (akara)', description: 'Beignets dorés de haricots, sauce pimentée maison.', price: 1500, category: 'Entrées', photo: '/img/akara.jpg', allergens: [], station: 'chaud' },
-  { name: 'Brochettes de bœuf épicées', description: 'Marinade aux épices, oignons et piment frais.', price: 2500, category: 'Entrées', photo: '/img/brochette.jpg', allergens: [], station: 'chaud' },
-  { name: 'Alloco', description: 'Bananes plantain frites, sauce tomate pimentée.', price: 1500, category: 'Entrées', photo: '/img/alloco.jpg', allergens: [], station: 'chaud' },
-  { name: 'Poulet bicyclette braisé', description: 'Poulet fermier mariné et braisé, alloco et piment.', price: 5500, category: 'Plats', photo: '/img/poulet.jpg', allergens: [], station: 'chaud', featured: true },
-  { name: 'Capitaine braisé', description: 'Poisson capitaine grillé au charbon, oignons, tomates.', price: 7000, category: 'Plats', photo: '/img/capitaine.jpg', allergens: ['Poisson'], station: 'chaud' },
-  { name: 'Poisson braisé, alloco et riz', description: 'Poisson entier braisé, alloco, riz et sauce.', price: 5000, category: 'Plats', photo: '/img/poisson.jpg', allergens: ['Poisson'], station: 'chaud' },
-  { name: 'Igname pilée, sauce légumes', description: 'Igname pilée à la main, sauce aux légumes feuilles et viande.', price: 4000, category: 'Plats', photo: '/img/igname.jpg', allergens: [], station: 'chaud' },
-  { name: 'Sauce graine et riz', description: 'Sauce de noix de palme, viande de bœuf, riz blanc.', price: 4500, category: 'Plats', photo: '/img/graine.jpg', allergens: [], station: 'chaud' },
-  { name: 'Riz au gras', description: 'Riz mijoté à la tomate et aux épices, poisson frit.', price: 3500, category: 'Plats', photo: '/img/riz.jpg', allergens: ['Poisson'], station: 'chaud' },
-  { name: 'Salade de fruits tropicaux', description: 'Ananas, mangue, papaye et fruit de saison.', price: 2000, category: 'Desserts', photo: '/img/ananas.jpg', allergens: [], station: 'dessert' },
-  { name: 'Assiette de fruits frais', description: 'Mangue, papaye et ananas, citron vert.', price: 2500, category: 'Desserts', photo: '/img/fruits.jpg', allergens: [], station: 'dessert' },
-  { name: 'Jus de bissap', description: 'Fleurs d\'hibiscus, menthe et un peu de gingembre, bien frais.', price: 1000, category: 'Boissons', photo: '/img/bissap.jpg', allergens: [], station: 'bar' },
-  { name: 'Cocktail de fruits maison', description: 'Jus de fruits frais pressés, glace pilée.', price: 2000, category: 'Boissons', photo: '/img/jus.jpg', allergens: [], station: 'bar' }
+  { name: 'Pizza Margherita', description: 'Tomate, mozzarella fior di latte, basilic frais.', price: 5000, category: 'Pizzas', photo: '/img/pizza3.jpg', allergens: ['Gluten', 'Lactose'], station: 'chaud', featured: true },
+  { name: 'Pizza Reine', description: 'Tomate, mozzarella, jambon, champignons.', price: 5500, category: 'Pizzas', photo: '/img/pizza1.jpg', allergens: ['Gluten', 'Lactose'], station: 'chaud' },
+  { name: 'Pizza Poulet', description: 'Poulet mariné, oignons rouges, mozzarella, herbes.', price: 6000, category: 'Pizzas', photo: '/img/pizza2.jpg', allergens: ['Gluten', 'Lactose'], station: 'chaud' },
+  { name: 'Pizza Pepperoni', description: 'Tomate, mozzarella, pepperoni, olives.', price: 6500, category: 'Pizzas', photo: '/img/pizza4.jpg', allergens: ['Gluten', 'Lactose'], station: 'chaud' },
+  { name: 'Penne all\'arrabbiata', description: 'Penne, sauce tomate pimentée, parmesan.', price: 4500, category: 'Pâtes', photo: '/img/pates1.jpg', allergens: ['Gluten', 'Lactose'], station: 'chaud' },
+  { name: 'Tagliatelles à la bolognaise', description: 'Pâtes fraîches, sauce bolognaise mijotée.', price: 5000, category: 'Pâtes', photo: '/img/pates2.jpg', allergens: ['Gluten'], station: 'chaud' },
+  { name: 'Spaghetti pomodoro', description: 'Spaghetti, sauce tomate maison et basilic.', price: 4000, category: 'Pâtes', photo: '/img/pates3.jpg', allergens: ['Gluten'], station: 'chaud' },
+  { name: 'Burger classique', description: 'Bœuf, cheddar, salade, tomate, oignon, sauce maison.', price: 3500, category: 'Burgers', photo: '/img/burger1.jpg', allergens: ['Gluten', 'Lactose'], station: 'chaud' },
+  { name: 'Burgers duo', description: 'Deux mini burgers servis avec des frites.', price: 4800, category: 'Burgers', photo: '/img/burger2.jpg', allergens: ['Gluten', 'Lactose'], station: 'chaud' },
+  { name: 'Cornet de glace vanille', description: 'Glace artisanale à la vanille, cornet gaufré.', price: 3000, category: 'Glaces', photo: '/img/glace1.jpg', allergens: ['Lactose'], station: 'dessert' },
+  { name: 'Cornet chocolat noir', description: 'Glace au chocolat noir intense, cornet gaufré.', price: 3500, category: 'Glaces', photo: '/img/glace2.jpg', allergens: ['Lactose'], station: 'dessert' },
+  { name: 'Coupe gourmande', description: 'Trois boules au choix, pépites colorées.', price: 4200, category: 'Glaces', photo: '/img/glace3.jpg', allergens: ['Lactose'], station: 'dessert' },
+  { name: 'Café espresso', description: 'Espresso italien serré.', price: 1000, category: 'Boissons', photo: '/img/cafe1.jpg', allergens: [], station: 'bar' },
+  { name: 'Café glacé', description: 'Espresso, glace et lait froid.', price: 2000, category: 'Boissons', photo: '/img/cafe2.jpg', allergens: ['Lactose'], station: 'bar' }
 ];
 
-const SEED_VERSION = 3;
+const SEED_VERSION = 4;
 
 // Au premier lancement : la carte de démonstration et le compte super admin.
 // Les comptes de la cuisine, de la salle et du gérant se créent ensuite dans l'espace super admin.

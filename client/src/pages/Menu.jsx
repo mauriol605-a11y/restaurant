@@ -6,7 +6,7 @@ import { useStore } from '../store.jsx';
 import { Back } from '../components.jsx';
 import { BRAND } from '../brand.js';
 
-const CATS = ['Entrées', 'Plats', 'Desserts', 'Boissons'];
+const CATS = ['Pizzas', 'Pâtes', 'Burgers', 'Glaces', 'Boissons'];
 
 export function Qty({ dish }) {
   const { qty, add, dec } = useStore();
@@ -24,7 +24,7 @@ export function Qty({ dish }) {
 export default function Menu() {
   const { customer, total, count, orders, add } = useStore();
   const [dishes, setDishes] = useState(null);
-  const [cat, setCat] = useState('Plats');
+  const [cat, setCat] = useState('Pizzas');
   const [open, setOpen] = useState(null);
   const [err, setErr] = useState('');
   const load = () => api('/menu').then(setDishes).catch(e => setErr(e.message));
@@ -42,10 +42,10 @@ export default function Menu() {
           <Back to="/identification" variant="glass" />
           <div className="row" style={{ gap: 8 }}>
             <span className="pill" style={{ background: 'rgba(255,255,255,.22)', color: '#fff' }}>Table {customer.table} · {customer.name.split(' ')[0]}</span>
-            {orders.length > 0 && <Link to="/espace" className="pill" style={{ background: '#fff' }}>Mon espace</Link>}
+            {orders.length > 0 && <Link to="/espace" className="pill" style={{ background: '#fff', color: 'var(--ink)' }}>Mon espace</Link>}
           </div>
         </div>
-        <div className="in-hero"><h1 className="h" style={{ margin: 0, fontSize: 'clamp(30px,5vw,44px)', lineHeight: 1 }}>{BRAND.name}</h1><div style={{ fontSize: 14, opacity: .88, marginTop: 4 }}>Cuisine béninoise · {BRAND.city}</div></div>
+        <div className="in-hero"><h1 className="h" style={{ margin: 0, fontSize: 'clamp(30px,5vw,44px)', lineHeight: 1 }}>{BRAND.name}</h1><div style={{ fontSize: 14, opacity: .88, marginTop: 4 }}>{BRAND.tagline} · {BRAND.city}</div></div>
       </div>
       <div className="sheet">
         <div className="cats" role="tablist">{CATS.map(c => <button key={c} role="tab" aria-selected={c === cat} className={c === cat ? 'on' : ''} onClick={() => setCat(c)}>{c}</button>)}</div>
