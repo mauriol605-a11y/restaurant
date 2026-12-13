@@ -31,8 +31,8 @@ export default function AdminLayout({ active, image = 'cuisine', title, subtitle
         </div>
       </aside>
       <main className="main">
-        <div className="banner"><img src={`/img/${image}.jpg`} alt="" style={{ objectPosition: '50% 40%' }} />
-          <div><div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--butter)' }}>{ROLE_LABEL[s.user.role]}</div><h1 className="h" style={{ margin: '8px 0 0', fontSize: 'clamp(30px,5vw,44px)', lineHeight: 1 }}>{title}</h1>{subtitle && <div style={{ marginTop: 8, opacity: .85, maxWidth: 520 }}>{subtitle}</div>}</div>
+        <div className="ph-head">
+          <div><div className="eyebrow">{ROLE_LABEL[s.user.role]}</div><h1 className="h">{title}</h1>{subtitle && <p>{subtitle}</p>}</div>
           {action}
         </div>
         {children}
@@ -40,3 +40,4 @@ export default function AdminLayout({ active, image = 'cuisine', title, subtitle
     </div>
   );
 }
+

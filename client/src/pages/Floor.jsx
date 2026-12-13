@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { api, fcfa } from '../api.js';
 import { useLive } from '../useLive.js';
 import { StaffShell, mins } from './Staff.jsx';
+import { Icon } from '../components.jsx';
 
 const LBL = { libre: 'Libre', prep: 'En cuisine', servir: 'À servir', appel: 'Appel', mange: 'Repas' };
 
@@ -31,8 +32,9 @@ export default function Floor() {
     ...calls.map(c => ({ k: 'c' + c._id, t: c.type === 'bill' ? `Table ${c.table} demande l'addition` : `Table ${c.table} appelle un serveur`, sub: c.customerName || '', ok: false, table: c.table }))];
 
   return (
-    <StaffShell title="Salle · Service du soir" bg="resto" tabs={<span className="pill" style={{ background: calls.length ? '#FFD5CF' : 'rgba(255,255,255,.14)', color: calls.length ? '#6D0F05' : '#fff' }}>{calls.length} appel{calls.length > 1 ? 's' : ''} · {ready.length} à servir</span>}>
+    <StaffShell title="Salle" subtitle="Le plan des tables en direct : servez les plats prêts et répondez aux appels." tabs={<span className={'ws-chip' + (calls.length ? ' hot' : '')}><Icon name="bell" size={16} /> {calls.length} appel{calls.length > 1 ? 's' : ''} · {ready.length} à servir</span>}>
       {err && <div className="err" role="alert">{err}</div>}
+      <div className="ws-stats"><div><span>Tables occupées</span><b>{tables.filter(t => t.state !== 'libre').length}<small> / {tables.length}</small></b></div><div><span>Appels en attente</span><b>{calls.length}</b></div><div><span>Plats à servir</span><b>{ready.length}</b></div><div><span>En cuisine</span><b>{orders.filter(o => o.status !== 'ready').length}</b></div></div>
       <div className="floor-wrap">
         <div className="floor">
           <div className="row wrap" style={{ gap: 14, fontSize: 13, fontWeight: 600, marginBottom: 14 }}>
@@ -48,6 +50,11 @@ export default function Floor() {
           </div>
         </div>
         <div className="side-col">
+          <div className="panel col todo" style={{ gap: 10 }}>
+            <div className="row"><span className="h grow" style={{ fontSize: 20 }}>À faire maintenant</span><span className="pill">{todo.length}</span></div>
+            {!todo.length && <div className="mute">Tout est à jour, bravo !</div>}
+            {todo.map(x => <button key={x.k} onClick={() => setSel(x.table)} className={'todo-item ' + (x.ok ? 'serve' : 'call')}><span className="ti-ic"><Icon name={x.ok ? 'check' : x.t.includes('addition') ? 'receipt' : 'bell'} size={20} /></span><span className="grow"><b>{x.t}</b><small>{x.sub}</small></span><Icon name="right" size={18} /></button>)}
+          </div>
           <div className="panel col" style={{ gap: 14 }}>
             {sel ? <>
               <div className="row" style={{ justifyContent: 'space-between' }}><div><div className="lbl">Table sélectionnée</div><div className="h" style={{ fontSize: 44, lineHeight: 1 }}>{sel}</div></div><span className="pill">{LBL[tables.find(t => t.number === sel)?.state || 'libre']}</span></div>
@@ -62,13 +69,9 @@ export default function Floor() {
               {selCalls.map(c => <div key={c._id} className="row" style={{ background: '#FFD5CF', borderRadius: 14, padding: '10px 12px' }}><b className="grow" style={{ color: '#6D0F05' }}>{c.type === 'bill' ? 'Demande l\'addition' : 'Appelle un serveur'}</b><button className="btn sm auto" onClick={() => resolve(c)}>Traité</button></div>)}
             </> : <div className="mute">Touchez une table du plan pour voir sa commande.</div>}
           </div>
-          <div className="panel col" style={{ gap: 6 }}>
-            <div className="row"><span className="h grow" style={{ fontSize: 19 }}>À faire maintenant</span><span className="pill">{todo.length}</span></div>
-            {!todo.length && <div className="mute">Tout est à jour.</div>}
-            {todo.map(x => <button key={x.k} onClick={() => setSel(x.table)} className="rowline" style={{ background: 'none', border: 0, textAlign: 'left', padding: '12px 0', width: '100%' }}><span style={{ width: 12, height: 12, borderRadius: 6, background: x.ok ? 'var(--green)' : 'var(--red)', flex: 'none' }} /><span className="grow"><b style={{ fontSize: 14.5 }}>{x.t}</b><div className="mute" style={{ fontSize: 13 }}>{x.sub}</div></span>→</button>)}
-          </div>
         </div>
       </div>
     </StaffShell>
   );
 }
+
