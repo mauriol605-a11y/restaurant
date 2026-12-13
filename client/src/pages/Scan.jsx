@@ -55,7 +55,6 @@ export default function Scan() {
       <div className="shade" />
       <div className="head">
         <span className="h" style={{ fontSize: 22 }}>{BRAND.name}</span>
-        <Link to="/staff" className="pill" style={{ background: 'rgba(255,255,255,.2)', color: '#fff' }}>Espace restaurant</Link>
       </div>
       <div className="frame" aria-hidden="true"><i /></div>
       <div className="panel">
@@ -70,7 +69,6 @@ export default function Scan() {
             <button className="btn red auto" style={{ flex: 'none' }}>Ouvrir</button>
           </form>
         ) : <button className="btn line" onClick={() => setManual(true)}>Saisir le numéro de table</button>}
-        <Link to="/presentation" className="mute" style={{ textAlign: 'center', fontSize: 13.5, textDecoration: 'underline' }}>Vous êtes restaurateur ? Découvrir tablo</Link>
       </div>
     </div>
   );

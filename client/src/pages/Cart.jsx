@@ -5,14 +5,16 @@ import { useStore } from '../store.jsx';
 import { Back } from '../components.jsx';
 
 export default function Cart() {
-  const { customer, cart, setCart, remove, total, rememberOrder } = useStore();
+  const { customer, setCustomer, cart, setCart, remove, total, rememberOrder } = useStore();
   const nav = useNavigate();
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  if (!customer.name) return <Navigate to="/identification" replace />;
+  if (!customer.table) return <Navigate to="/" replace />;
 
   const send = async () => {
+    if (!customer.name.trim()) return setErr('Indiquez votre nom.');
+    if (customer.phone.replace(/\D/g, '').length < 8) return setErr('Indiquez un numéro de téléphone valide.');
     setBusy(true); setErr('');
     try {
       const o = await api('/orders', { method: 'POST', body: { customerName: customer.name, phone: customer.phone, table: Number(customer.table), note, items: cart.map(l => ({ dishId: l.dishId, qty: l.qty, note: l.note })) } });
@@ -24,9 +26,10 @@ export default function Cart() {
   return (
     <div className="shell"><div className="phone"><div className="page">
       <div className="row"><Back to="/carte" label="La carte" /><h1 className="h" style={{ margin: 0, fontSize: 30 }}>Mon panier</h1></div>
-      <div className="row" style={{ background: 'var(--sand)', borderRadius: 20, padding: '14px 16px', justifyContent: 'space-between' }}>
-        <div><div className="lbl">Commande de</div><div style={{ fontSize: 17, fontWeight: 700, marginTop: 3 }}>{customer.name}</div></div>
-        <div style={{ textAlign: 'right' }}><div className="lbl">Table</div><div className="h" style={{ fontSize: 34, lineHeight: 1, color: 'var(--red)' }}>{customer.table}</div></div>
+      <div className="col" style={{ background: 'var(--sand)', borderRadius: 20, padding: '14px 16px', gap: 12 }}>
+        <div className="row" style={{ justifyContent: 'space-between' }}><div><div className="lbl">Votre commande</div><div className="mute" style={{ fontSize: 13, marginTop: 3 }}>La cuisine saura à qui l'apporter.</div></div><div style={{ textAlign: 'right' }}><div className="lbl">Table</div><div className="h" style={{ fontSize: 34, lineHeight: 1, color: 'var(--red)' }}>{customer.table}</div></div></div>
+        <input className="in" value={customer.name} onChange={e => setCustomer({ ...customer, name: e.target.value })} autoComplete="name" placeholder="Votre nom" aria-label="Votre nom" />
+        <input className="in" value={customer.phone} onChange={e => setCustomer({ ...customer, phone: e.target.value })} inputMode="tel" autoComplete="tel" placeholder="Téléphone, ex. +229 01 97 00 00 00" aria-label="Téléphone" />
       </div>
       {cart.length === 0 ? (
         <div className="card mute" style={{ textAlign: 'center', padding: 32 }}>Votre panier est vide.<div style={{ marginTop: 14 }}><Link to="/carte" className="btn soft sm auto" style={{ display: 'inline-flex' }}>Voir la carte</Link></div></div>

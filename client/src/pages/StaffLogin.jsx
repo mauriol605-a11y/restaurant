@@ -21,7 +21,7 @@ export default function StaffLogin() {
   return (
     <div className="login">
       <div className="l"><img src="/img/cuisiniere.jpg" alt="" style={{ objectPosition: '50% 30%' }} />
-        <div className="row" style={{ justifyContent: 'space-between' }}><Back to="/presentation" variant="glass" label="Présentation" /><Logo color="#fff" /></div>
+        <div className="row" style={{ justifyContent: 'space-between' }}><span /><Logo color="#fff" /></div>
         <div style={{ maxWidth: 520 }}><h1 className="h" style={{ fontSize: 'clamp(34px,5.6vw,60px)', lineHeight: .98, margin: 0 }}>Chaque plat, à la bonne table.</h1><p style={{ fontSize: 17, opacity: .88, maxWidth: 400 }}>Suivez la cuisine et la salle en direct, du premier ticket à l'addition.</p></div></div>
       <div className="r"><form onSubmit={submit} className="col" style={{ width: '100%', maxWidth: 400, gap: 16 }}>
         <div><div className="lbl" style={{ color: 'var(--red)' }}>{BRAND.name}</div><h2 className="h" style={{ margin: '6px 0 0', fontSize: 40, lineHeight: 1 }}>Bon service !</h2><div className="mute" style={{ marginTop: 8 }}>Connectez-vous avec l'identifiant donné par votre administrateur.</div></div>

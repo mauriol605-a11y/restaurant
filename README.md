@@ -15,9 +15,8 @@ Ouvrez http://localhost:5173
 
 ## Parcours
 
-- **Client** : `/` (scanner le QR de la table, ou saisir le numéro) → identification (nom, téléphone, table) → carte → panier → envoi → **Mon espace** (suivi en direct, appel serveur, addition).
-- **Présentation / démo** : `/presentation` et `/demo`.
-- **Personnel** : `/staff`. Un seul formulaire e-mail + mot de passe : le poste n'est pas choisi, il découle du compte.
+- **Client** : `/` (scanner le QR de la table, ou saisir le numéro) → la carte s'ouvre directement → panier (nom + téléphone) → envoi → **Mon espace** (suivi en direct, appel serveur, addition).
+- **Personnel** : lien séparé `/staff` (non affiché côté client). Un seul formulaire e-mail + mot de passe : le poste n'est pas choisi, il découle du compte.
   - **Super admin** → `/staff/admin` : crée, désactive, supprime les comptes (cuisine, salle, gérant) et réinitialise les mots de passe.
   - **Gérant** : tableau de bord + accès à la cuisine, à la salle, à la carte et aux QR codes.
   - **Cuisine** et **Salle** : leur poste uniquement.

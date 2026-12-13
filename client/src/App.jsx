@@ -4,14 +4,12 @@ import { Provider } from './store.jsx';
 import { getStaff } from './api.js';
 import { home } from './roles.js';
 import Scan from './pages/Scan.jsx';
-import Identify from './pages/Identify.jsx';
+import Table from './pages/Table.jsx';
 import Menu from './pages/Menu.jsx';
 import Cart from './pages/Cart.jsx';
 import Espace from './pages/Espace.jsx';
 import Track from './pages/Track.jsx';
 import Bill from './pages/Bill.jsx';
-import Landing from './pages/Landing.jsx';
-import Demo from './pages/Demo.jsx';
 import StaffLogin from './pages/StaffLogin.jsx';
 import Kitchen from './pages/Kitchen.jsx';
 import Floor from './pages/Floor.jsx';
@@ -32,10 +30,7 @@ export default function App() {
     <Provider>
       <Routes>
         <Route path="/" element={<Scan />} />
-        <Route path="/presentation" element={<Landing />} />
-        <Route path="/demo" element={<Demo />} />
-        <Route path="/t/:table" element={<Identify />} />
-        <Route path="/identification" element={<Identify />} />
+        <Route path="/t/:table" element={<Table />} />
         <Route path="/carte" element={<Menu />} />
         <Route path="/panier" element={<Cart />} />
         <Route path="/espace" element={<Espace />} />
@@ -48,6 +43,7 @@ export default function App() {
         <Route path="/staff/gerant/carte" element={<Guard roles={['gerant']}><CarteAdmin /></Guard>} />
         <Route path="/staff/gerant/qr" element={<Guard roles={['gerant']}><Qr /></Guard>} />
         <Route path="/staff/admin" element={<Guard roles={['superadmin']}><Accounts /></Guard>} />
+        <Route path="/presentation" element={<Navigate to="/" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Provider>

@@ -30,7 +30,7 @@ export default function Menu() {
   const load = () => api('/menu').then(setDishes).catch(e => setErr(e.message));
   useEffect(() => { load(); }, []);
   useLive({}, { 'menu:updated': load });
-  if (!customer.name) return <Navigate to="/identification" replace />;
+  if (!customer.table) return <Navigate to="/" replace />;
   const list = (dishes || []).filter(d => d.category === cat);
   const featured = (dishes || []).find(d => d.featured && d.available);
 
@@ -39,9 +39,9 @@ export default function Menu() {
       <div className="hero">
         <img src="/img/terrasse.jpg" alt="" style={{ objectPosition: '50% 40%' }} />
         <div className="top">
-          <Back to="/identification" variant="glass" />
+          <Back to="/" variant="glass" label="Scanner" />
           <div className="row" style={{ gap: 8 }}>
-            <span className="pill" style={{ background: 'rgba(255,255,255,.22)', color: '#fff' }}>Table {customer.table} · {customer.name.split(' ')[0]}</span>
+            <span className="pill" style={{ background: 'rgba(255,255,255,.22)', color: '#fff' }}>Table {customer.table}</span>
             {orders.length > 0 && <Link to="/espace" className="pill" style={{ background: '#fff', color: 'var(--ink)' }}>Mon espace</Link>}
           </div>
         </div>
