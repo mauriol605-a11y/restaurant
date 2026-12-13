@@ -347,3 +347,5 @@ textarea.in{height:auto;min-height:84px;padding:14px 16px;resize:vertical}
 .big-ic{width:76px;height:76px;border-radius:50%;background:var(--sand);color:var(--teal-d);display:flex;align-items:center;justify-content:center}
 .send svg,.bill-link svg{flex:none}
 .warn svg{vertical-align:-2px}
+
+.who{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px;line-height:1.4}.who .edit{flex:none;font-weight:700;color:var(--teal-d);text-decoration:underline;padding:8px 4px}

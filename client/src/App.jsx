@@ -4,7 +4,7 @@ import { Provider } from './store.jsx';
 import { getStaff } from './api.js';
 import { home } from './roles.js';
 import Scan from './pages/Scan.jsx';
-import Table from './pages/Table.jsx';
+import Identify from './pages/Identify.jsx';
 import Menu from './pages/Menu.jsx';
 import Cart from './pages/Cart.jsx';
 import Espace from './pages/Espace.jsx';
@@ -30,7 +30,8 @@ export default function App() {
     <Provider>
       <Routes>
         <Route path="/" element={<Scan />} />
-        <Route path="/t/:table" element={<Table />} />
+        <Route path="/t/:table" element={<Identify />} />
+        <Route path="/identification" element={<Identify />} />
         <Route path="/carte" element={<Menu />} />
         <Route path="/panier" element={<Cart />} />
         <Route path="/espace" element={<Espace />} />

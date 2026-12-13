@@ -10,7 +10,7 @@ export default function Cart() {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  if (!customer.table) return <Navigate to="/" replace />;
+  if (!customer.table || !customer.name) return <Navigate to={customer.table ? `/t/${customer.table}` : "/"} replace />;
 
   const send = async () => {
     if (!customer.name.trim()) return setErr('Indiquez votre nom.');
@@ -58,9 +58,7 @@ export default function Cart() {
 
         {cart.length > 0 && <>
           <section className="panel2">
-            <div className="lbl">Qui commande ?</div>
-            <input className="in white" value={customer.name} onChange={e => setCustomer({ ...customer, name: e.target.value })} autoComplete="name" placeholder="Votre nom" aria-label="Votre nom" />
-            <input className="in white" value={customer.phone} onChange={e => setCustomer({ ...customer, phone: e.target.value })} inputMode="tel" autoComplete="tel" placeholder="Téléphone, ex. +229 01 97 00 00 00" aria-label="Téléphone" />
+            <div className="who"><div><div className="lbl">Commande de</div><b>{customer.name}</b><span className="mute"> · {customer.phone} · Table {customer.table}</span></div><Link to={`/t/${customer.table}`} className="edit">Modifier</Link></div>
             <textarea className="in white" value={note} onChange={e => setNote(e.target.value)} maxLength={300} placeholder="Une remarque pour la cuisine ? Allergie, bien cuite…" aria-label="Remarque pour la cuisine" />
           </section>
 
