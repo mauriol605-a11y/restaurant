@@ -2,10 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, fcfa } from '../api.js';
 import { useLive } from '../useLive.js';
-import { hhmm, Icon } from '../components.jsx';
-import { StaffShell, mins } from './Staff.jsx';
+import { hhmm, Icon, StatusPill } from '../components.jsx';
+import AdminLayout from './AdminLayout.jsx';
 
-const ST = { new: ['Nouvelle', 'or'], preparing: ['En préparation', 'am'], ready: ['Prête', 'gr'], served: ['Servie', 'mu'] };
 const today = () => new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
 
 export default function Overview() {
@@ -19,54 +18,42 @@ export default function Overview() {
   useEffect(() => { load(); }, [load]);
   const token = JSON.parse(localStorage.getItem('staff') || '{}').token;
   useLive({ token }, { connect: load, 'order:new': load, 'order:updated': load, 'call:new': load, 'call:updated': load });
+  const col = (st) => orders.filter(o => o.status === st);
 
-  const count = (st) => orders.filter(o => o.status === st).length;
-  const recent = [...orders].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 8);
-  const dishes = {};
-  orders.forEach(o => o.items.forEach(i => { dishes[i.name] = (dishes[i.name] || 0) + i.qty; }));
-  const top = Object.entries(dishes).sort((a, b) => b[1] - a[1]).slice(0, 5);
-  const max = top[0]?.[1] || 1;
+  const Kpi = ({ icon, tone, label, value, sub }) => (
+    <div className="kpi2"><span className={'kp-ic ' + tone}><Icon name={icon} size={22} /></span><div><span className="lbl">{label}</span><b className="h">{value}</b>{sub && <small>{sub}</small>}</div></div>
+  );
+  const Col = ({ st, title, tone }) => (
+    <div className={'pipe ' + tone}>
+      <div className="pipe-h"><b>{title}</b><span>{col(st).length}</span></div>
+      {!col(st).length && <div className="mute" style={{ fontSize: 14, padding: '6px 2px' }}>Aucune</div>}
+      {col(st).slice(-5).reverse().map(o => (
+        <div key={o._id} className="pipe-row"><span className="tb">{o.table}</span><div className="grow"><b>{o.customerName}</b><small>n° {o.number} · {hhmm(o.createdAt)}</small></div><b>{fcfa(o.total)}</b></div>))}
+    </div>
+  );
 
   return (
-    <StaffShell active="overview" title="Vue d'ensemble" subtitle={`Aujourd'hui · ${today()}`}
-      tabs={<div className="ops-tabs"><Link to="/staff/cuisine" className="lnk">Ouvrir la cuisine</Link><Link to="/staff/salle" className="lnk or">Ouvrir la salle</Link></div>}>
+    <AdminLayout active="overview" title="Vue d'ensemble" subtitle={`Aujourd'hui, ${today()} · tout le restaurant en direct.`}
+      action={<div className="row wrap"><Link to="/staff/cuisine" className="btn sm auto">Ouvrir la cuisine</Link><Link to="/staff/salle" className="btn sm red auto">Ouvrir la salle</Link></div>}>
       {err && <div className="err" role="alert">{err}</div>}
-      {stats && <div className="ops-kpis">
-        <div className="k t"><span>Commandes</span><b>{stats.orders}</b></div>
-        <div className="k o"><span>Chiffre du jour</span><b>{fcfa(stats.revenue)}</b></div>
-        <div className="k b"><span>Panier moyen</span><b>{fcfa(stats.basket)}</b></div>
-        <div className="k p"><span>Préparation moyenne</span><b>{stats.avgPrepMinutes} min</b></div>
+      {stats && <div className="kpis2">
+        <Kpi icon="bag" tone="t" label="Commandes aujourd'hui" value={stats.orders} />
+        <Kpi icon="receipt" tone="o" label="Chiffre du jour" value={fcfa(stats.revenue)} />
+        <Kpi icon="utensils" tone="b" label="Panier moyen" value={fcfa(stats.basket)} />
+        <Kpi icon="clock" tone="p" label="Préparation moyenne" value={`${stats.avgPrepMinutes} min`} />
       </div>}
-
-      {calls.length > 0 && <div className="ops-alert"><Icon name="bell" size={24} /><b>{calls.length} appel{calls.length > 1 ? 's' : ''} en attente</b>{calls.map(c => <span key={c._id}>Table {c.table} · {c.type === 'bill' ? 'addition' : 'serveur'}</span>)}</div>}
-
-      <div className="ov-grid">
-        <section className="ops-panel">
-          <h2>Flux des commandes</h2>
-          <div className="flow">
-            <div className="or"><b>{count('new')}</b><span>Nouvelles</span></div>
-            <div className="am"><b>{count('preparing')}</b><span>En préparation</span></div>
-            <div className="gr"><b>{count('ready')}</b><span>Prêtes</span></div>
-            <div className="mu"><b>{count('served')}</b><span>Servies</span></div>
-          </div>
-          <div className="otable" role="table">
-            <div className="ot-h" role="row"><span>N°</span><span>Table</span><span>Client</span><span>Statut</span><span>Heure</span><span className="r">Montant</span></div>
-            {recent.map(o => (
-              <div className="ot-r" role="row" key={o._id}>
-                <span>#{o.number}</span><span><i className="tb">{o.table}</i></span><span className="cl">{o.customerName}</span>
-                <span><em className={'chip ' + ST[o.status][1]}>{ST[o.status][0]}</em></span><span className="mu">{hhmm(o.createdAt)}</span><b className="r">{fcfa(o.total)}</b>
-              </div>))}
-            {!recent.length && <div className="ops-muted" style={{ padding: 16 }}>Aucune commande aujourd'hui.</div>}
-          </div>
-        </section>
-
-        <section className="ops-panel">
-          <h2>Plats les plus commandés</h2>
-          {!top.length && <div className="ops-muted">Pas encore de commandes.</div>}
-          <div className="bars">{top.map(([n, q]) => <div key={n} className="bar-r"><div className="bl"><span>{n}</span><b>{q}</b></div><div className="bt"><i style={{ width: (q / max * 100) + '%' }} /></div></div>)}</div>
-        </section>
+      {calls.length > 0 && <div className="alert-strip"><Icon name="bell" size={22} /><b>{calls.length} appel{calls.length > 1 ? 's' : ''} en attente</b><div className="row wrap" style={{ gap: 8 }}>{calls.map(c => <span key={c._id} className="pill">Table {c.table} · {c.type === 'bill' ? 'addition' : 'serveur'}</span>)}</div></div>}
+      <div className="cols3">
+        <Col st="new" title="Nouvelles" tone="n" />
+        <Col st="preparing" title="En préparation" tone="p" />
+        <Col st="ready" title="Prêtes à servir" tone="r" />
       </div>
-    </StaffShell>
+      <div className="panel">
+        <div className="row"><b className="h" style={{ fontSize: 20 }}>Dernières commandes servies</b></div>
+        {orders.filter(o => o.status === 'served').slice(-5).reverse().map(o => <div key={o._id} className="rowline"><span className="tb">{o.table}</span><span className="grow">{o.customerName}</span><StatusPill status="served" /><b>{fcfa(o.total)}</b></div>)}
+        {!orders.some(o => o.status === 'served') && <div className="mute" style={{ marginTop: 10 }}>Aucune pour l'instant.</div>}
+      </div>
+    </AdminLayout>
   );
 }
 
