@@ -5,7 +5,7 @@ import { useStore } from '../store.jsx';
 import { Back } from '../components.jsx';
 
 export default function Cart() {
-  const { customer, setCustomer, cart, setCart, remove, total, rememberOrder } = useStore();
+  const { customer, setCustomer, cart, setCart, remove, total, count, rememberOrder } = useStore();
   const nav = useNavigate();
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -22,38 +22,62 @@ export default function Cart() {
       nav('/espace', { replace: true, state: { justSent: o.number } });
     } catch (e) { setErr(e.message); setBusy(false); }
   };
+  const setQty = (i, d) => setCart(cart.map((x, j) => j === i ? { ...x, qty: x.qty + d } : x));
 
   return (
-    <div className="shell"><div className="phone"><div className="page">
-      <div className="row"><Back to="/carte" label="La carte" /><h1 className="h" style={{ margin: 0, fontSize: 30 }}>Mon panier</h1></div>
-      <div className="col" style={{ background: 'var(--sand)', borderRadius: 20, padding: '14px 16px', gap: 12 }}>
-        <div className="row" style={{ justifyContent: 'space-between' }}><div><div className="lbl">Votre commande</div><div className="mute" style={{ fontSize: 13, marginTop: 3 }}>La cuisine saura à qui l'apporter.</div></div><div style={{ textAlign: 'right' }}><div className="lbl">Table</div><div className="h" style={{ fontSize: 34, lineHeight: 1, color: 'var(--red)' }}>{customer.table}</div></div></div>
-        <input className="in" value={customer.name} onChange={e => setCustomer({ ...customer, name: e.target.value })} autoComplete="name" placeholder="Votre nom" aria-label="Votre nom" />
-        <input className="in" value={customer.phone} onChange={e => setCustomer({ ...customer, phone: e.target.value })} inputMode="tel" autoComplete="tel" placeholder="Téléphone, ex. +229 01 97 00 00 00" aria-label="Téléphone" />
+    <div className="shell cream"><div className="phone cream"><div className="cart">
+      <div className="cart-hero">
+        <img src="/img/pizza2.jpg" alt="" />
+        <div className="top"><Back to="/carte" variant="glass" label="La carte" /><span className="pill glassy">Table {customer.table}</span></div>
+        <div className="txt"><h1 className="h">Mon panier</h1><p>{count ? `${count} article${count > 1 ? 's' : ''} prêt${count > 1 ? 's' : ''} à partir en cuisine` : 'Rien pour le moment'}</p></div>
       </div>
-      {cart.length === 0 ? (
-        <div className="card mute" style={{ textAlign: 'center', padding: 32 }}>Votre panier est vide.<div style={{ marginTop: 14 }}><Link to="/carte" className="btn soft sm auto" style={{ display: 'inline-flex' }}>Voir la carte</Link></div></div>
-      ) : (
-        <div className="card col" style={{ gap: 14 }}>
-          {cart.map((l, i) => (
-            <div key={i} className="row">
-              <div className="tile" style={{ width: 64, height: 64, borderRadius: 14 }}><img src={l.photo} alt="" /></div>
-              <div className="grow"><div style={{ fontWeight: 700 }}>{l.name}</div>{l.note && <div className="mute" style={{ fontSize: 13 }}>{l.note}</div>}
-                <div className="row" style={{ gap: 8, marginTop: 6 }}>
-                  <button className="round" style={{ width: 34, height: 34, fontSize: 16 }} onClick={() => l.qty > 1 ? setCart(cart.map((x, j) => j === i ? { ...x, qty: x.qty - 1 } : x)) : remove(i)} aria-label="Moins">−</button>
+
+      <div className="cart-body">
+        {cart.length === 0 ? (
+          <div className="empty"><div className="big-ic">🍕</div><b>Votre panier est vide</b><span className="mute">Choisissez vos plats sur la carte.</span><Link to="/carte" className="btn red auto" style={{ marginTop: 6 }}>Voir la carte</Link></div>
+        ) : (
+          <div className="col" style={{ gap: 12 }}>
+            {cart.map((l, i) => (
+              <div key={i} className="line-item">
+                <div className="tile ph-sq"><img src={l.photo} alt="" /></div>
+                <div className="grow">
+                  <b className="nm">{l.name}</b>
+                  {l.note && <div className="mute" style={{ fontSize: 12.5 }}>{l.note}</div>}
+                  <div className="price">{fcfa(l.price * l.qty)}</div>
+                </div>
+                <div className="qty" role="group" aria-label={`Quantité ${l.name}`}>
+                  <button onClick={() => l.qty > 1 ? setQty(i, -1) : remove(i)} aria-label="Moins">{l.qty > 1 ? '−' : '🗑'}</button>
                   <b>{l.qty}</b>
-                  <button className="round" style={{ width: 34, height: 34, fontSize: 16 }} onClick={() => setCart(cart.map((x, j) => j === i ? { ...x, qty: x.qty + 1 } : x))} aria-label="Plus">+</button>
-                </div></div>
-              <div style={{ fontWeight: 800, textAlign: 'right' }}>{fcfa(l.price * l.qty)}</div>
+                  <button onClick={() => setQty(i, 1)} aria-label="Plus">+</button>
+                </div>
+              </div>
+            ))}
+            <Link to="/carte" className="add-more">+ Ajouter un autre plat</Link>
+          </div>
+        )}
+
+        {cart.length > 0 && <>
+          <section className="panel2">
+            <div className="lbl">Qui commande ?</div>
+            <input className="in white" value={customer.name} onChange={e => setCustomer({ ...customer, name: e.target.value })} autoComplete="name" placeholder="Votre nom" aria-label="Votre nom" />
+            <input className="in white" value={customer.phone} onChange={e => setCustomer({ ...customer, phone: e.target.value })} inputMode="tel" autoComplete="tel" placeholder="Téléphone, ex. +229 01 97 00 00 00" aria-label="Téléphone" />
+            <textarea className="in white" value={note} onChange={e => setNote(e.target.value)} maxLength={300} placeholder="Une remarque pour la cuisine ? Allergie, bien cuite…" aria-label="Remarque pour la cuisine" />
+          </section>
+
+          <section className="recap">
+            <img src="/img/glace4.jpg" alt="" />
+            <div className="in">
+              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-end' }}>
+                <div><div className="lbl" style={{ color: 'rgba(255,255,255,.75)' }}>Total à régler à la fin du repas</div><div className="h tot">{fcfa(total)}</div></div>
+                <span className="pill glassy">Table {customer.table}</span>
+              </div>
+              {err && <div className="err" role="alert">{err}</div>}
+              <button className="send" disabled={!cart.length || busy} onClick={send}>{busy ? 'Envoi en cours…' : <>Envoyer en cuisine <span aria-hidden="true">→</span></>}</button>
             </div>
-          ))}
-        </div>
-      )}
-      <label className="col" style={{ gap: 6 }}><span className="lbl">Une remarque pour la cuisine ?</span><textarea className="in" value={note} onChange={e => setNote(e.target.value)} maxLength={300} placeholder="Allergie, piment à part…" /></label>
-      {err && <div className="err" role="alert">{err}</div>}
-      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'baseline', marginTop: 4 }}><span className="mute" style={{ fontWeight: 600 }}>Total</span><span className="h" style={{ fontSize: 34 }}>{fcfa(total)}</span></div>
-      <button className="btn red" disabled={!cart.length || busy} onClick={send}>{busy ? 'Envoi…' : 'Envoyer en cuisine →'}</button>
-      <div className="mute" style={{ textAlign: 'center', fontSize: 12 }}>Le règlement se fait à la fin du repas.</div>
+          </section>
+        </>}
+      </div>
     </div></div></div>
   );
 }
+
