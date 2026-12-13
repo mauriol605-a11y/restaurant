@@ -15,7 +15,7 @@ Ouvrez http://localhost:5173
 
 ## Parcours
 
-- **Client** : `/` (scanner le QR de la table, ou saisir le numéro) → formulaire (table, nom, téléphone) → carte → panier → envoi → **Mon espace** (suivi en direct, appel serveur, addition).
+- **Client** : il scanne le QR avec l'appareil photo de son téléphone, ce qui ouvre le site sur la page `/` : il y saisit son numéro de table, son nom et son téléphone, puis arrive sur la carte → panier → envoi → **Mon espace** (suivi en direct, appel serveur, addition). Un QR par table (`/t/N`, table déjà remplie) ou un QR unique (accueil) fonctionnent.
 - **Personnel** : lien séparé `/staff` (non affiché côté client). Un seul formulaire e-mail + mot de passe : le poste n'est pas choisi, il découle du compte.
   - **Super admin** → `/staff/admin` : crée, désactive, supprime les comptes (cuisine, salle, gérant) et réinitialise les mots de passe.
   - **Gérant** : tableau de bord + accès à la cuisine, à la salle, à la carte et aux QR codes.
@@ -34,7 +34,6 @@ Variables possibles : `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD`.
 ## QR codes
 
 Dans l'espace gérant (`/staff/gerant/qr`), saisissez l'adresse publique du site : les 28 QR codes sont générés et imprimables. En ligne de commande : `npm run qr -- https://votre-domaine.bj`.
-La caméra d'un téléphone n'est accessible qu'en HTTPS (ou localhost) ; sinon le client saisit son numéro de table.
 
 ## MongoDB
 

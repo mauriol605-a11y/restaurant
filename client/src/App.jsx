@@ -3,7 +3,6 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { Provider } from './store.jsx';
 import { getStaff } from './api.js';
 import { home } from './roles.js';
-import Scan from './pages/Scan.jsx';
 import Identify from './pages/Identify.jsx';
 import Menu from './pages/Menu.jsx';
 import Cart from './pages/Cart.jsx';
@@ -29,7 +28,7 @@ export default function App() {
   return (
     <Provider>
       <Routes>
-        <Route path="/" element={<Scan />} />
+        <Route path="/" element={<Identify />} />
         <Route path="/t/:table" element={<Identify />} />
         <Route path="/identification" element={<Identify />} />
         <Route path="/carte" element={<Menu />} />

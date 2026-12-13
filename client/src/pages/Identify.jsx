@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useStore } from '../store.jsx';
-import { Back } from '../components.jsx';
 import { BRAND } from '../brand.js';
 
 // /t/:table (QR de la table) : table, nom et téléphone avant la carte.
@@ -31,7 +30,6 @@ export default function Identify() {
     <div className="shell"><div className="phone">
       <div className="hero" style={{ height: 250 }}>
         <img src="/img/resto.jpg" alt="" style={{ objectPosition: '50% 30%' }} />
-        <div className="top"><Back to="/" variant="glass" label="Scanner" /></div>
         <div className="in-hero"><span className="h" style={{ fontSize: 22 }}>{BRAND.name}</span></div>
       </div>
       <form className="sheet col" style={{ gap: 14, paddingBottom: 30 }} onSubmit={submit}>
