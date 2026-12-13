@@ -371,3 +371,13 @@ textarea.in{height:auto;min-height:84px;padding:14px 16px;resize:vertical}
 .w-note{text-align:center;color:var(--mute);font-size:12.5px}
 @media(min-width:900px){.welcome .wrap{max-width:560px;justify-content:center}.w-title{margin-top:0}}
 .w-table input::placeholder{color:#C9BFB3;font-weight:600}.w-field input::placeholder{color:#9C8E80}
+
+/* ---- Espace restaurant : lisibilité ---- */
+.banner:after{z-index:1}
+.banner>*{z-index:2}
+.banner>img{z-index:0}
+.banner p{color:rgba(255,255,255,.92)}
+.nv.on{background:var(--teal);color:#fff}
+.side .nvs{scrollbar-width:none}
+@media(max-width:900px){.side{position:sticky;top:0;z-index:30}.side:after{content:"";position:sticky;right:0;flex:none;width:18px;height:100%;background:linear-gradient(90deg,transparent,rgba(43,30,21,.9));pointer-events:none}}
+.kpi b{font-size:clamp(22px,6vw,30px)}.kpis{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}.kpi .lbl{line-height:1.3}
