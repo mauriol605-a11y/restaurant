@@ -17,7 +17,7 @@ export default function Cart() {
     if (customer.phone.replace(/\D/g, '').length < 8) return setErr('Indiquez un numéro de téléphone valide.');
     setBusy(true); setErr('');
     try {
-      const o = await api('/orders', { method: 'POST', body: { customerName: customer.name, phone: customer.phone, table: Number(customer.table), note, items: cart.map(l => ({ dishId: l.dishId, qty: l.qty, note: l.note, options: (l.options || []).map(o => ({ name: o.name, label: o.label })) })) } });
+      const o = await api('/orders', { method: 'POST', body: { customerName: customer.name, phone: customer.phone, table: Number(customer.table), code: customer.code, note, items: cart.map(l => ({ dishId: l.dishId, qty: l.qty, note: l.note, options: (l.options || []).map(o => ({ name: o.name, label: o.label })) })) } });
       rememberOrder(o); setCart([]);
       nav('/espace', { replace: true, state: { justSent: o.number } });
     } catch (e) { setErr(e.message); setBusy(false); }

@@ -49,6 +49,10 @@ export default function Reports() {
           <div className="kpi2"><div><span className="lbl">Panier moyen</span><b className="h">{fcfa(r.basket)}</b></div></div>
           <div className="kpi2"><div><span className="lbl">Annulées</span><b className="h">{r.cancelled}</b></div></div>
         </div>
+        <section className="panel row wrap" style={{ gap: 10 }}>
+          <b className="h grow" style={{ fontSize: 20, minWidth: 160 }}>Encaissements</b>
+          {[['Espèces', r.byMethod.cash], ['Mobile Money', r.byMethod.momo], ['Carte', r.byMethod.card], ['Non encaissé', r.byMethod.unpaid]].map(([l, v]) => <div key={l} className="pay-chip"><span>{l}</span><b>{fcfa(v)}</b></div>)}
+        </section>
         <section className="panel">
           <b className="h" style={{ fontSize: 20 }}>Chiffre d'affaires par jour</b>
           <div className="rbars" style={{ marginTop: 14 }}>{r.days.map(d => (

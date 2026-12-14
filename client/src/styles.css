@@ -491,3 +491,13 @@ textarea.in{height:auto;min-height:84px;padding:14px 16px;resize:vertical}
 .rbars.hours{height:160px}.rbars.hours i{background:linear-gradient(180deg,#E8873F,var(--red))}
 .rline{height:8px;border-radius:4px;background:var(--sand);margin-top:6px}.rline i{display:block;height:100%;border-radius:4px;background:var(--red)}
 .ready-banner{font-size:16px;border:2px solid var(--green);animation:pulse 1.6s 3}
+
+/* Code de table, consentement, encaissement */
+.w-verified{display:flex;align-items:center;gap:8px;background:#DDF3EA;color:var(--green);border-radius:16px;padding:12px 14px;font-weight:700;font-size:14.5px}
+.w-consent{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:var(--mute);line-height:1.4}
+.w-consent input{width:22px;height:22px;flex:none;accent-color:var(--teal);margin-top:1px}.w-consent a{color:var(--teal-d);font-weight:700}
+.code-chip{background:var(--ink);color:#fff;border-radius:10px;padding:4px 12px;font-weight:800;letter-spacing:.14em;font-size:15px}
+.paybox{background:var(--sand);border-radius:18px;padding:12px;display:flex;flex-direction:column;gap:10px}
+.pay-btn{flex:1;height:48px;border-radius:14px;border:0;background:var(--teal);color:#fff;font-weight:800;font-size:14.5px}
+.pay-btn:nth-child(2){background:var(--red)}.pay-btn:nth-child(3){background:var(--brown)}
+.pay-chip{background:var(--sand);border-radius:14px;padding:8px 14px;display:flex;flex-direction:column;line-height:1.3}.pay-chip span{font-size:12px;color:var(--mute);font-weight:600}

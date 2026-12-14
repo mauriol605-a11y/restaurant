@@ -4,15 +4,51 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import QRCode from 'qrcode';
 import mongoose from 'mongoose';
-import { User, Dish, Order, Call, nextOrderNumber, TABLE_COUNT } from './models.js';
+import helmet from 'helmet';
+import { User, Dish, Order, Call, Counter, nextOrderNumber, TABLE_COUNT } from './models.js';
+import { jwtSecret, requireTableCode, tableCode, sameCode, limiter, corsOrigins, PROD } from './config.js';
 
-const SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
+const SECRET = jwtSecret();
 const ROLE_ORDER = { cuisine: 1, salle: 1, gerant: 2 };
 
 export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
   const app = express();
-  app.use(cors());
-  app.use(express.json({ limit: '1mb' }));
+  if (process.env.TRUST_PROXY) app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : process.env.TRUST_PROXY);
+  app.disable('x-powered-by');
+  app.use(helmet({
+    contentSecurityPolicy: { directives: {
+      defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+      fontSrc: ["'self'", 'https://fonts.gstatic.com'], imgSrc: ["'self'", 'data:', 'blob:'], connectSrc: ["'self'", 'ws:', 'wss:'],
+      objectSrc: ["'none'"], frameAncestors: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"]
+    } },
+    crossOriginEmbedderPolicy: false, hsts: PROD
+  }));
+  const origins = corsOrigins();
+  if (origins.length) app.use(cors({ origin: origins }));
+  else if (!PROD) app.use(cors());
+  app.use(express.json({ limit: '100kb' }));
+
+  // Limites de débit : connexion, commandes, appels, annulations, essais de code de table.
+  const loginLimit = limiter({ windowMs: 15 * 60000, max: 10, message: 'Trop de tentatives de connexion. Réessayez dans 15 minutes.' });
+  const orderLimit = limiter({ windowMs: 10 * 60000, max: 12, message: 'Trop de commandes envoyées. Patientez quelques minutes ou appelez un serveur.' });
+  const callLimit = limiter({ windowMs: 10 * 60000, max: 20, message: 'Trop d\'appels. Un serveur arrive.' });
+  const cancelLimit = limiter({ windowMs: 10 * 60000, max: 15 });
+  const codeFails = limiter({ windowMs: 10 * 60000, max: 8, message: 'Trop d\'essais de code. Demandez le code à un serveur.' });
+
+  // Code de table : prouve la présence à table. Désactivable (REQUIRE_TABLE_CODE=false) pour les essais.
+  const epoch = async () => (await Counter.findById('codeEpoch'))?.seq || 0;
+  const checkTable = async (req, res, table) => {
+    if (!requireTableCode()) return true;
+    if (codeFails.blocked(req)) { bad(res, 'Trop d\'essais de code. Demandez le code à un serveur.', 429); return false; }
+    if (!sameCode(req.body?.code, tableCode(table, await epoch()))) {
+      codeFails.count(req);
+      bad(res, 'Code de table incorrect. Le code à 4 chiffres est inscrit sur votre table, à côté du QR code.', 403);
+      return false;
+    }
+    return true;
+  };
+  // Les numéros de téléphone ne sortent jamais vers le public.
+  const clean = (o) => { const j = o.toObject ? o.toObject() : { ...o }; delete j.phone; return j; };
   const emit = (event, payload, room = 'staff') => io && io.to(room).emit(event, payload);
 
   const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -39,7 +75,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
   app.get('/api/health', (req, res) => res.json({ ok: true }));
 
   // ---------- Auth ----------
-  app.post('/api/auth/login', wrap(async (req, res) => {
+  app.post('/api/auth/login', loginLimit, wrap(async (req, res) => {
     const { email, password } = req.body || {};
     if (!email || !password) return bad(res, 'E-mail et mot de passe requis');
     const u = await User.findOne({ email: String(email).toLowerCase().trim() });
@@ -130,13 +166,16 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
   }));
 
   // ---------- Commandes ----------
-  app.post('/api/orders', wrap(async (req, res) => {
+  app.post('/api/orders', orderLimit, wrap(async (req, res) => {
     const { customerName, phone, table, items, note } = req.body || {};
     const tableNo = Number(table);
     if (!customerName || !String(customerName).trim()) return bad(res, 'Votre nom est requis');
     if (!phone || String(phone).replace(/\D/g, '').length < 8) return bad(res, 'Numéro de téléphone invalide');
     if (!Number.isInteger(tableNo) || tableNo < 1 || tableNo > TABLE_COUNT) return bad(res, `Numéro de table invalide (1 à ${TABLE_COUNT})`);
-    if (!Array.isArray(items) || !items.length) return bad(res, 'Le panier est vide');
+    if (!Array.isArray(items) || !items.length || items.length > 40) return bad(res, 'Le panier est vide ou trop grand');
+    if (!(await checkTable(req, res, tableNo))) return;
+    const cleanPhone = String(phone).trim().slice(0, 30);
+    if (await Order.countDocuments({ phone: cleanPhone, status: { $in: ['new', 'preparing', 'ready'] } }) >= 6) return bad(res, 'Vous avez déjà plusieurs commandes en cours. Attendez qu\'elles soient servies.', 429);
     const ids = items.map(i => i.dishId);
     if (ids.some(id => !validId(id))) return bad(res, 'Plat invalide');
     const dishes = await Dish.find({ _id: { $in: ids } });
@@ -165,29 +204,29 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
       number: await nextOrderNumber(), table: tableNo, customerName: String(customerName).trim().slice(0, 60),
       phone: String(phone).trim().slice(0, 30), items: lines, note: String(note || '').slice(0, 300), total
     });
-    emit('order:new', order);
-    res.status(201).json(order);
+    emit('order:new', clean(order));
+    res.status(201).json(clean(order));
   }));
 
   // plusieurs commandes d'un coup (« Mon espace » du client)
   app.post('/api/orders/batch', wrap(async (req, res) => {
     const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).filter(validId).slice(0, 30);
-    res.json(await Order.find({ _id: { $in: ids } }).sort({ createdAt: -1 }));
+    res.json((await Order.find({ _id: { $in: ids } }).sort({ createdAt: -1 })).map(clean));
   }));
 
   app.get('/api/orders/:id', wrap(async (req, res) => {
     if (!validId(req.params.id)) return bad(res, 'Commande introuvable', 404);
     const o = await Order.findById(req.params.id);
     if (!o) return bad(res, 'Commande introuvable', 404);
-    res.json(o);
+    res.json(clean(o));
   }));
 
   // commandes d'une table (pour l'addition du client): même nom + téléphone requis
-  app.post('/api/orders/lookup', wrap(async (req, res) => {
+  app.post('/api/orders/lookup', cancelLimit, wrap(async (req, res) => {
     const { table, phone } = req.body || {};
     const since = new Date(Date.now() - 6 * 3600 * 1000);
     const orders = await Order.find({ table: Number(table), phone: String(phone || '').trim(), createdAt: { $gte: since }, status: { $ne: 'cancelled' } }).sort({ createdAt: 1 });
-    res.json(orders);
+    res.json(orders.map(clean));
   }));
 
   app.get('/api/orders', staff, wrap(async (req, res) => {
@@ -211,13 +250,13 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     o.set(`times.${status}`, new Date());
     await o.save();
     emit('order:updated', o);
-    emit('order:updated', o, `order:${o.id}`);
+    emit('order:updated', clean(o), `order:${o.id}`);
     res.json(o);
   }));
 
   // Annulation : le client le peut tant que la cuisine n'a pas commencé (nom + téléphone requis),
   // le personnel jusqu'au service, avec un motif.
-  app.patch('/api/orders/:id/cancel', wrap(async (req, res) => {
+  app.patch('/api/orders/:id/cancel', cancelLimit, wrap(async (req, res) => {
     if (!validId(req.params.id)) return bad(res, 'Commande introuvable', 404);
     const o = await Order.findById(req.params.id);
     if (!o) return bad(res, 'Commande introuvable', 404);
@@ -236,16 +275,17 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     o.set('times.cancelled', new Date());
     await o.save();
     emit('order:updated', o);
-    emit('order:updated', o, `order:${o.id}`);
-    res.json(o);
+    emit('order:updated', clean(o), `order:${o.id}`);
+    res.json(h.startsWith('Bearer ') ? o : clean(o));
   }));
 
   // ---------- Appels ----------
-  app.post('/api/calls', wrap(async (req, res) => {
+  app.post('/api/calls', callLimit, wrap(async (req, res) => {
     const { table, type, customerName } = req.body || {};
     const t = Number(table);
     if (!Number.isInteger(t) || t < 1 || t > TABLE_COUNT) return bad(res, 'Table invalide');
     if (!['waiter', 'bill'].includes(type)) return bad(res, 'Type invalide');
+    if (!(await checkTable(req, res, t))) return;
     let call = await Call.findOne({ table: t, type, resolved: false });
     if (!call) { call = await Call.create({ table: t, type, customerName: String(customerName || '').slice(0, 60) }); emit('call:new', call); }
     res.status(201).json(call);
@@ -264,7 +304,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
   // ---------- Salle, QR, stats ----------
   app.get('/api/floor', staff, wrap(async (req, res) => {
     const [orders, calls] = await Promise.all([Order.find({ status: { $in: ['new', 'preparing', 'ready'] } }), Call.find({ resolved: false })]);
-    const eating = await Order.find({ status: 'served', updatedAt: { $gte: new Date(Date.now() - 90 * 60000) } });
+    const eating = await Order.find({ status: 'served', paid: false, updatedAt: { $gte: new Date(Date.now() - 90 * 60000) } });
     const tables = [];
     for (let n = 1; n <= TABLE_COUNT; n++) {
       const o = orders.filter(x => x.table === n);
@@ -279,10 +319,45 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     res.json(tables);
   }));
 
+  // Codes de table pour l'impression des QR (gérant) ; « rotate » invalide tous les anciens codes.
+  app.get('/api/tables/codes', manager, wrap(async (req, res) => {
+    const e = await epoch();
+    res.json({ required: requireTableCode(), codes: Array.from({ length: TABLE_COUNT }, (_, i) => ({ table: i + 1, code: tableCode(i + 1, e) })) });
+  }));
+  app.post('/api/tables/codes/rotate', manager, wrap(async (req, res) => {
+    await Counter.findOneAndUpdate({ _id: 'codeEpoch' }, { $inc: { seq: 1 } }, { upsert: true });
+    const e = await epoch();
+    res.json({ required: requireTableCode(), codes: Array.from({ length: TABLE_COUNT }, (_, i) => ({ table: i + 1, code: tableCode(i + 1, e) })) });
+  }));
+
+  // Encaissement à la table (espèces, Mobile Money, carte) : le personnel enregistre le règlement.
+  const METHODS = ['cash', 'momo', 'card'];
+  const unpaid = (n) => Order.find({ table: n, status: { $ne: 'cancelled' }, paid: false, createdAt: { $gte: new Date(Date.now() - 12 * 3600 * 1000) } }).sort({ createdAt: 1 });
+  app.get('/api/tables/:n/bill', staff, wrap(async (req, res) => {
+    const n = Number(req.params.n);
+    if (!Number.isInteger(n) || n < 1 || n > TABLE_COUNT) return bad(res, 'Table invalide');
+    const orders = await unpaid(n);
+    res.json({ table: n, orders: orders.map(clean), total: orders.reduce((s, o) => s + o.total, 0) });
+  }));
+  app.post('/api/tables/:n/pay', staff, wrap(async (req, res) => {
+    const n = Number(req.params.n);
+    if (!Number.isInteger(n) || n < 1 || n > TABLE_COUNT) return bad(res, 'Table invalide');
+    if (req.user.role === 'cuisine') return bad(res, 'Seuls la salle et le gérant encaissent', 403);
+    const method = req.body?.method;
+    if (!METHODS.includes(method)) return bad(res, 'Mode de paiement invalide');
+    const orders = await unpaid(n);
+    if (!orders.length) return bad(res, 'Rien à encaisser sur cette table', 409);
+    if (orders.some(o => o.status !== 'served' && req.body?.force !== true)) return bad(res, 'Des plats ne sont pas encore servis. Confirmez pour encaisser quand même.', 409);
+    const now = new Date();
+    await Order.updateMany({ _id: { $in: orders.map(o => o._id) } }, { $set: { paid: true, payMethod: method, paidAt: now } });
+    emit('order:updated', { table: n, paid: true });
+    res.json({ table: n, total: orders.reduce((s, o) => s + o.total, 0), method, orders: orders.length });
+  }));
+
   app.get('/api/tables/:n/qr', manager, wrap(async (req, res) => {
     const n = Number(req.params.n);
     if (!Number.isInteger(n) || n < 1 || n > TABLE_COUNT) return bad(res, 'Table invalide');
-    const url = `${publicUrl}/t/${n}`;
+    const url = `${publicUrl}/t/${n}?c=${tableCode(n, await epoch())}`;
     const dataUrl = await QRCode.toDataURL(url, { margin: 1, width: 360 });
     res.json({ table: n, url, dataUrl });
   }));
@@ -318,7 +393,10 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
       for (const i of o.items) { const x = (dishes[i.name] ||= { name: i.name, qty: 0, revenue: 0 }); x.qty += i.qty; x.revenue += i.price * i.qty; }
     }
     const revenue = ok.reduce((s, o) => s + o.total, 0);
+    const byMethod = { cash: 0, momo: 0, card: 0, unpaid: 0 };
+    for (const o of ok) byMethod[o.paid ? o.payMethod : 'unpaid'] += o.total;
     res.json({
+      byMethod,
       from: ymd(from), to: ymd(new Date(to.getTime() - 86400000)),
       orders: ok.length, cancelled: all.length - ok.length, revenue, basket: ok.length ? Math.round(revenue / ok.length) : 0,
       days: Object.values(days).sort((a, b) => a.date.localeCompare(b.date)),
@@ -331,9 +409,9 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     const [from, to] = range(req.query);
     const orders = await Order.find({ createdAt: { $gte: from, $lt: to } }).sort({ createdAt: 1 });
     const cell = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
-    const rows = [['Numéro', 'Date', 'Heure', 'Table', 'Client', 'Téléphone', 'Statut', 'Plats', 'Total FCFA', 'Motif annulation']];
+    const rows = [['Numéro', 'Date', 'Heure', 'Table', 'Client', 'Téléphone', 'Statut', 'Plats', 'Total FCFA', 'Paiement', 'Motif annulation']];
     for (const o of orders) rows.push([o.number, ymd(o.createdAt), o.createdAt.toTimeString().slice(0, 5), o.table, o.customerName, o.phone, o.status,
-      o.items.map(i => `${i.qty}x ${i.name}${i.options?.length ? ' (' + i.options.map(p => p.label).join(', ') + ')' : ''}`).join(' | '), o.total, o.cancelReason]);
+      o.items.map(i => `${i.qty}x ${i.name}${i.options?.length ? ' (' + i.options.map(p => p.label).join(', ') + ')' : ''}`).join(' | '), o.total, o.paid ? { cash: 'Espèces', momo: 'Mobile Money', card: 'Carte' }[o.payMethod] : '', o.cancelReason]);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="commandes-${ymd(from)}.csv"`);
     res.send('\uFEFF' + rows.map(r => r.map(cell).join(';')).join('\r\n'));

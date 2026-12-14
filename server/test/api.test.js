@@ -11,7 +11,9 @@ import { Dish } from '../src/models.js';
 
 let mongo, server, base, io, rootToken, staffToken, gerantToken, cuisineToken, dishes;
 const PW = 'motdepasse-test';
+let codes = {};
 const api = async (method, path, body, token) => {
+  if (method === 'POST' && (path === '/api/orders' || path === '/api/calls') && body && !('code' in body)) body = { ...body, code: codes[Number(body.table)] };
   const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const data = await r.json().catch(() => null);
   return { status: r.status, data };
@@ -19,6 +21,7 @@ const api = async (method, path, body, token) => {
 const login = async (email, password = PW) => (await api('POST', '/api/auth/login', { email, password })).data?.token;
 
 before(async () => {
+  process.env.RATE_LIMIT_OFF = 'true';
   process.env.SUPERADMIN_EMAIL = 'root@test.bj';
   process.env.SUPERADMIN_PASSWORD = PW;
   mongo = await MongoMemoryServer.create({ instance: { launchTimeout: 90000 } });
@@ -38,6 +41,7 @@ before(async () => {
   }
   cuisineToken = await login('cuisine@test.bj'); staffToken = await login('salle@test.bj'); gerantToken = await login('gerant@test.bj');
   dishes = (await api('GET', '/api/menu')).data;
+  for (const c of (await api('GET', '/api/tables/codes', null, gerantToken)).data.codes) codes[c.table] = c.code;
 });
 after(async () => { io.close(); server.close(); await mongoose.disconnect(); await mongo.stop(); });
 
@@ -141,7 +145,7 @@ test('seul le gérant modifie la carte, génère les QR et voit les stats', asyn
   assert.equal(await Dish.findById(c.data._id), null);
   const qr = await api('GET', '/api/tables/7/qr', null, gerantToken);
   assert.match(qr.data.dataUrl, /^data:image\/png;base64,/);
-  assert.match(qr.data.url, /\/t\/7$/);
+  assert.match(qr.data.url, /\/t\/7\?c=\d{4}$/);
   const st = (await api('GET', '/api/stats', null, gerantToken)).data;
   assert.ok(st.orders >= 2 && st.revenue > 0);
   assert.equal((await api('GET', '/api/stats', null, staffToken)).status, 403);
@@ -184,4 +188,66 @@ test('rapports et export CSV réservés au gérant, annulées exclues du chiffre
   assert.equal(csv.status, 200);
   assert.match(await csv.text(), /"Numéro";"Date"/);
   assert.equal((await fetch(base + '/api/reports/export.csv')).status, 401);
+});
+
+test('code de table : sans le bon code, ni commande ni appel (anti-fausses commandes)', async () => {
+  const d = byName('Spaghetti');
+  const body = { customerName: 'Intrus', phone: '95000000', table: 8, items: [{ dishId: d._id, qty: 1 }] };
+  assert.equal((await api('POST', '/api/orders', { ...body, code: '' })).status, 403);
+  assert.equal((await api('POST', '/api/orders', { ...body, code: codes[9] })).status, 403, 'le code d\'une autre table ne marche pas');
+  assert.equal((await api('POST', '/api/calls', { table: 8, type: 'waiter', code: '0000x' })).status, 403);
+  assert.equal((await api('POST', '/api/orders', body)).status, 201);
+  assert.equal((await api('GET', '/api/tables/codes', null, staffToken)).status, 403);
+  const before = codes[8];
+  const rot = (await api('POST', '/api/tables/codes/rotate', null, gerantToken)).data.codes.find(c => c.table === 8).code;
+  assert.notEqual(rot, before);
+  assert.equal((await api('POST', '/api/orders', { ...body, code: before })).status, 403, 'ancien code invalidé');
+  codes[8] = rot;
+  for (const c of (await api('GET', '/api/tables/codes', null, gerantToken)).data.codes) codes[c.table] = c.code;
+});
+
+test('le téléphone des clients n\'est jamais renvoyé au public', async () => {
+  const d = byName('Spaghetti');
+  const o = (await api('POST', '/api/orders', { customerName: 'Priv', phone: '96222222', table: 10, items: [{ dishId: d._id, qty: 1 }] })).data;
+  assert.equal(o.phone, undefined);
+  assert.equal((await api('GET', '/api/orders/' + o._id)).data.phone, undefined);
+  assert.equal((await api('POST', '/api/orders/batch', { ids: [o._id] })).data[0].phone, undefined);
+  assert.equal((await api('PATCH', `/api/orders/${o._id}/cancel`, { phone: '96222222' })).data.phone, undefined);
+});
+
+test('encaissement : la salle enregistre le paiement, pas la cuisine', async () => {
+  const d = byName('Spaghetti');
+  const mk = async () => (await api('POST', '/api/orders', { customerName: 'Pay', phone: '96333333', table: 11, items: [{ dishId: d._id, qty: 1 }] })).data;
+  const a = await mk();
+  assert.equal((await api('POST', '/api/tables/11/pay', { method: 'cash' }, cuisineToken)).status, 403);
+  assert.equal((await api('POST', '/api/tables/11/pay', { method: 'bitcoin' }, staffToken)).status, 400);
+  assert.equal((await api('POST', '/api/tables/11/pay', { method: 'momo' }, staffToken)).status, 409, 'plat pas encore servi');
+  for (const s of ['preparing', 'ready']) await api('PATCH', `/api/orders/${a._id}/status`, { status: s }, cuisineToken);
+  await api('PATCH', `/api/orders/${a._id}/status`, { status: 'served' }, staffToken);
+  const bill = (await api('GET', '/api/tables/11/bill', null, staffToken)).data;
+  assert.equal(bill.total, 4000);
+  const r = await api('POST', '/api/tables/11/pay', { method: 'momo' }, staffToken);
+  assert.equal(r.status, 200); assert.equal(r.data.total, 4000);
+  assert.equal((await api('POST', '/api/tables/11/pay', { method: 'cash' }, staffToken)).status, 409, 'déjà encaissé');
+  const rep = (await api('GET', '/api/reports', null, gerantToken)).data;
+  assert.ok(rep.byMethod.momo >= 4000);
+});
+
+test('limiteur de débit, purge des téléphones et secret de production', async () => {
+  const { limiter } = await import('../src/config.js');
+  process.env.RATE_LIMIT_OFF = 'false';
+  const lim = limiter({ windowMs: 60000, max: 2 });
+  const codesSeen = [];
+  for (let i = 0; i < 4; i++) lim({ ip: '1.2.3.4' }, { setHeader() {}, status(c) { codesSeen.push(c); return { json() {} }; } }, () => codesSeen.push(200));
+  process.env.RATE_LIMIT_OFF = 'true';
+  assert.deepEqual(codesSeen, [200, 200, 429, 429]);
+  const { purgePersonalData } = await import('../src/privacy.js');
+  const { Order } = await import('../src/models.js');
+  const n = await purgePersonalData(30, Date.now() + 40 * 86400000);
+  assert.ok(n >= 1);
+  assert.equal(await Order.countDocuments({ phone: { $ne: '—' } }), 0);
+  const { spawnSync } = await import('node:child_process');
+  const r = spawnSync(process.execPath, ['-e', "import('./src/config.js').then(m=>m.jwtSecret())"], { env: { ...process.env, NODE_ENV: 'production', JWT_SECRET: '' }, cwd: new URL('..', import.meta.url) });
+  assert.notEqual(r.status, 0);
+  assert.match(String(r.stderr), /JWT_SECRET/);
 });

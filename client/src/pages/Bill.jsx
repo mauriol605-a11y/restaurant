@@ -16,7 +16,7 @@ export default function Bill() {
   const lines = (orders || []).flatMap(o => o.items);
   const sub = lines.reduce((s, l) => s + l.price * l.qty, 0);
   const total = sub + Math.round(sub * tip / 100);
-  const ask = async () => { try { await api('/calls', { method: 'POST', body: { table: Number(customer.table), type: 'bill', customerName: customer.name } }); setSent(true); } catch (e) { setErr(e.message); } };
+  const ask = async () => { try { await api('/calls', { method: 'POST', body: { table: Number(customer.table), code: customer.code, type: 'bill', customerName: customer.name } }); setSent(true); } catch (e) { setErr(e.message); } };
   return (
     <div className="shell"><div className="phone"><div className="page">
       <div className="row"><Back to="/espace" label="Mon espace" /><h1 className="h" style={{ margin: 0, fontSize: 30 }}>L'addition</h1></div>

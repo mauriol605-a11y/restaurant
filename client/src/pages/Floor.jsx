@@ -12,6 +12,7 @@ export default function Floor() {
   const [calls, setCalls] = useState([]);
   const [sel, setSel] = useState(null);
   const [err, setErr] = useState('');
+  const [bill, setBill] = useState(null);
   const load = useCallback(async () => {
     try {
       const [t, o, c] = await Promise.all([api('/floor', { auth: true }), api('/orders?status=new,preparing,ready', { auth: true }), api('/calls', { auth: true })]);
@@ -27,6 +28,13 @@ export default function Floor() {
     const reason = prompt(`Annuler la commande n° ${o.number} ? Motif (ex. plat épuisé) :`, 'Plat épuisé');
     if (reason === null) return;
     try { await api(`/orders/${o._id}/cancel`, { method: 'PATCH', body: { reason }, auth: true }); load(); } catch (e) { setErr(e.message); }
+  };
+  useEffect(() => { setBill(null); if (sel) api(`/tables/${sel}/bill`, { auth: true }).then(setBill).catch(() => {}); }, [sel, orders]);
+  const pay = async (method) => {
+    const label = { cash: 'espèces', momo: 'Mobile Money', card: 'carte' }[method];
+    if (!confirm(`Encaisser ${fcfa(bill.total)} en ${label} pour la table ${sel} ?`)) return;
+    try { await api(`/tables/${sel}/pay`, { method: 'POST', body: { method }, auth: true }); load(); }
+    catch (e) { if (/pas encore servis/.test(e.message) && confirm(e.message)) { try { await api(`/tables/${sel}/pay`, { method: 'POST', body: { method, force: true }, auth: true }); load(); } catch (e2) { setErr(e2.message); } } else setErr(e.message); }
   };
   const resolve = async (c) => { try { await api(`/calls/${c._id}/resolve`, { method: 'PATCH', auth: true }); load(); } catch (e) { setErr(e.message); } };
 
@@ -72,6 +80,10 @@ export default function Floor() {
                   <button className="btn sm" disabled={o.status !== 'ready'} onClick={() => serve(o)} style={{ width: '100%' }}>{o.status === 'ready' ? 'Marquer servie' : 'En attente de la cuisine'}</button>
                   <button className="link-danger" onClick={() => cancel(o)}>Annuler cette commande</button>
                 </div>))}
+              {bill && bill.total > 0 && <div className="paybox">
+                <div className="row"><span className="grow">À encaisser · table {sel}</span><b className="h" style={{ fontSize: 24 }}>{fcfa(bill.total)}</b></div>
+                <div className="row" style={{ gap: 8 }}>{[['cash', 'Espèces'], ['momo', 'Mobile Money'], ['card', 'Carte']].map(([m, l]) => <button key={m} className="pay-btn" onClick={() => pay(m)}>{l}</button>)}</div>
+              </div>}
               {selCalls.map(c => <div key={c._id} className="row" style={{ background: '#FFD5CF', borderRadius: 14, padding: '10px 12px' }}><b className="grow" style={{ color: '#6D0F05' }}>{c.type === 'bill' ? 'Demande l\'addition' : 'Appelle un serveur'}</b><button className="btn sm auto" onClick={() => resolve(c)}>Traité</button></div>)}
             </> : <div className="mute">Touchez une table du plan pour voir sa commande.</div>}
           </div>
@@ -80,4 +92,5 @@ export default function Floor() {
     </StaffShell>
   );
 }
+
 

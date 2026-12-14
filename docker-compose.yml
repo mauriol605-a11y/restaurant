@@ -1,0 +1,25 @@
+# Production sur un petit serveur (VPS) : site + base + HTTPS automatique.
+#   1) cp .env.example .env   puis remplissez-le (JWT_SECRET, SUPERADMIN_*, PUBLIC_URL)
+#   2) Dans le fichier Caddyfile, mettez votre nom de domaine
+#   3) docker compose up -d --build
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/cigusta
+    depends_on: [mongo]
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes: [mongo-data:/data/db]
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", caddy-data:/data]
+    depends_on: [app]
+volumes:
+  mongo-data:
+  caddy-data:

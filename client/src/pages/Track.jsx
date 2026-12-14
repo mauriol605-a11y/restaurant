@@ -24,7 +24,7 @@ export default function Track() {
     if (!confirm('Annuler cette commande ?')) return;
     try { setO(await api(`/orders/${id}/cancel`, { method: 'PATCH', body: { phone: o.phone || customer.phone } })); } catch (e) { setErr(e.message); }
   };
-  const call = async (type) => { try { await api('/calls', { method: 'POST', body: { table: o.table, type, customerName: o.customerName } }); setSent(type); } catch (e) { setErr(e.message); } };
+  const call = async (type) => { try { await api('/calls', { method: 'POST', body: { table: o.table, code: customer.code, type, customerName: o.customerName } }); setSent(type); } catch (e) { setErr(e.message); } };
 
   if (err && !o) return <Wrap><Back to="/espace" label="Mon espace" /><div className="err">{err}</div></Wrap>;
   if (!o) return <Wrap><Back to="/espace" label="Mon espace" /><div className="mute">Chargement…</div></Wrap>;

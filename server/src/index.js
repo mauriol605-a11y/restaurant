@@ -9,17 +9,20 @@ import { Server } from 'socket.io';
 import { createApp } from './app.js';
 import { connectDb } from './db.js';
 import { seed } from './seed.js';
+import { jwtSecret, corsOrigins, retentionDays } from './config.js';
+import { purgePersonalData } from './privacy.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 4000);
-const SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
+const SECRET = jwtSecret();
 
 await connectDb();
 await seed();
 
 let app;
 const httpServer = http.createServer((req, res) => app(req, res));
-const io = new Server(httpServer, { cors: { origin: '*' } });
+const origins = corsOrigins();
+const io = new Server(httpServer, { cors: origins.length ? { origin: origins } : process.env.NODE_ENV === 'production' ? undefined : { origin: '*' } });
 io.on('connection', (socket) => {
   socket.join('all');
   const { token, orderId, orderIds } = socket.handshake.auth || {};
@@ -36,5 +39,9 @@ if (fs.existsSync(dist)) {
   app.use(express.static(dist));
   app.get(/^\/(?!api|socket\.io).*/, (req, res) => res.sendFile(path.join(dist, 'index.html')));
 }
+
+// Conservation limitée des données personnelles : les téléphones sont effacés après RETENTION_DAYS jours.
+const purge = () => purgePersonalData(retentionDays()).then(n => n && console.log(`${n} numéro(s) de téléphone effacé(s) (conservation ${retentionDays()} j)`)).catch(e => console.error('purge', e.message));
+purge(); setInterval(purge, 6 * 3600 * 1000).unref();
 
 httpServer.listen(PORT, () => console.log(`API prête sur http://localhost:${PORT}`));

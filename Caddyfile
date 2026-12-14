@@ -1,0 +1,5 @@
+# Remplacez par votre domaine : Caddy obtient et renouvelle le certificat HTTPS tout seul.
+commande.votre-domaine.bj {
+	encode gzip
+	reverse_proxy app:4000
+}

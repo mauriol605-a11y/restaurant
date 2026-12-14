@@ -41,6 +41,9 @@ const orderSchema = new Schema({
   note: { type: String, default: '' },
   total: { type: Number, required: true },
   status: { type: String, enum: ['new', 'preparing', 'ready', 'served', 'cancelled'], default: 'new' },
+  paid: { type: Boolean, default: false },
+  payMethod: { type: String, enum: ['', 'cash', 'momo', 'card'], default: '' },
+  paidAt: Date,
   cancelReason: { type: String, default: '' },
   cancelledBy: { type: String, default: '' },
   times: {

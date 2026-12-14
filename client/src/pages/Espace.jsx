@@ -24,7 +24,7 @@ export default function Espace() {
   }, connect: load });
   if (!customer.name) return <Navigate to="/" replace />;
 
-  const call = async (type) => { try { await api('/calls', { method: 'POST', body: { table: Number(customer.table), type, customerName: customer.name } }); setSent(type); } catch (e) { setErr(e.message); } };
+  const call = async (type) => { try { await api('/calls', { method: 'POST', body: { table: Number(customer.table), code: customer.code, type, customerName: customer.name } }); setSent(type); } catch (e) { setErr(e.message); } };
   const list = orders || [];
   const total = list.filter(o => o.status !== 'cancelled').reduce((s, o) => s + o.total, 0);
   const active = list.filter(o => o.status !== 'served' && o.status !== 'cancelled').length;

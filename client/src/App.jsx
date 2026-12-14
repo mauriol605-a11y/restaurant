@@ -15,6 +15,7 @@ import Floor from './pages/Floor.jsx';
 import Overview from './pages/Overview.jsx';
 import CarteAdmin from './pages/CarteAdmin.jsx';
 import Reports from './pages/Reports.jsx';
+import Privacy from './pages/Privacy.jsx';
 import Qr from './pages/Qr.jsx';
 import Accounts from './pages/Accounts.jsx';
 
@@ -31,6 +32,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Identify />} />
         <Route path="/t/:table" element={<Identify />} />
+        <Route path="/confidentialite" element={<Privacy />} />
         <Route path="/identification" element={<Identify />} />
         <Route path="/carte" element={<Menu />} />
         <Route path="/panier" element={<Cart />} />
