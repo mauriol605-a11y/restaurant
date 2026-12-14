@@ -34,7 +34,7 @@ export default function Overview() {
 
   return (
     <AdminLayout active="overview" title="Vue d'ensemble" subtitle={`Aujourd'hui, ${today()} · tout le restaurant en direct.`}
-      action={<div className="row wrap"><Link to="/staff/cuisine" className="btn sm auto">Ouvrir la cuisine</Link><Link to="/staff/salle" className="btn sm red auto">Ouvrir la salle</Link></div>}>
+      action={<div className="row wrap"><Link to="/staff/cuisine" className="btn sm auto">Ouvrir la cuisine</Link><Link to="/staff/salle" className="btn sm red auto">Ouvrir la salle</Link><Link to="/staff/gerant/rapports" className="btn sm line auto">Rapports</Link></div>}>
       {err && <div className="err" role="alert">{err}</div>}
       {stats && <div className="kpis2">
         <Kpi icon="bag" tone="t" label="Commandes aujourd'hui" value={stats.orders} />

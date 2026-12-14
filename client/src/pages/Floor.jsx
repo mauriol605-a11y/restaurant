@@ -23,6 +23,11 @@ export default function Floor() {
   useLive({ token }, { connect: load, 'order:new': load, 'order:updated': load, 'call:new': load, 'call:updated': load });
 
   const serve = async (o) => { try { await api(`/orders/${o._id}/status`, { method: 'PATCH', body: { status: 'served' }, auth: true }); load(); } catch (e) { setErr(e.message); } };
+  const cancel = async (o) => {
+    const reason = prompt(`Annuler la commande n° ${o.number} ? Motif (ex. plat épuisé) :`, 'Plat épuisé');
+    if (reason === null) return;
+    try { await api(`/orders/${o._id}/cancel`, { method: 'PATCH', body: { reason }, auth: true }); load(); } catch (e) { setErr(e.message); }
+  };
   const resolve = async (c) => { try { await api(`/calls/${c._id}/resolve`, { method: 'PATCH', auth: true }); load(); } catch (e) { setErr(e.message); } };
 
   const selOrders = orders.filter(o => o.table === sel);
@@ -62,9 +67,10 @@ export default function Floor() {
               {selOrders.map(o => (
                 <div key={o._id} className="col" style={{ gap: 10, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
                   <div className="row"><b className="grow">{o.customerName} · n° {o.number}</b><span className="pill">{{ new: 'Reçue', preparing: 'En préparation', ready: 'Prête' }[o.status]}</span></div>
-                  {o.items.map((l, i) => <div key={i} className="row" style={{ fontSize: 14.5, fontWeight: 600 }}><div className="tile" style={{ width: 40, height: 40, borderRadius: 10 }}><img src={l.photo} alt="" /></div><span className="grow">{l.qty} × {l.name}</span><span className="mute">{fcfa(l.price * l.qty)}</span></div>)}
+                  {o.items.map((l, i) => <div key={i} className="row" style={{ fontSize: 14.5, fontWeight: 600 }}><div className="tile" style={{ width: 40, height: 40, borderRadius: 10 }}><img src={l.photo} alt="" /></div><span className="grow">{l.qty} × {l.name}{l.options?.length > 0 && <small className="mute"> · {l.options.map(p => p.label).join(', ')}</small>}</span><span className="mute">{fcfa(l.price * l.qty)}</span></div>)}
                   {o.note && <div style={{ background: '#FFEFD8', color: 'var(--amber)', borderRadius: 12, padding: '10px 12px', fontSize: 13.5, fontWeight: 700 }}>{o.note}</div>}
                   <button className="btn sm" disabled={o.status !== 'ready'} onClick={() => serve(o)} style={{ width: '100%' }}>{o.status === 'ready' ? 'Marquer servie' : 'En attente de la cuisine'}</button>
+                  <button className="link-danger" onClick={() => cancel(o)}>Annuler cette commande</button>
                 </div>))}
               {selCalls.map(c => <div key={c._id} className="row" style={{ background: '#FFD5CF', borderRadius: 14, padding: '10px 12px' }}><b className="grow" style={{ color: '#6D0F05' }}>{c.type === 'bill' ? 'Demande l\'addition' : 'Appelle un serveur'}</b><button className="btn sm auto" onClick={() => resolve(c)}>Traité</button></div>)}
             </> : <div className="mute">Touchez une table du plan pour voir sa commande.</div>}

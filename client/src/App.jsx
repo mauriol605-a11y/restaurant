@@ -14,6 +14,7 @@ import Kitchen from './pages/Kitchen.jsx';
 import Floor from './pages/Floor.jsx';
 import Overview from './pages/Overview.jsx';
 import CarteAdmin from './pages/CarteAdmin.jsx';
+import Reports from './pages/Reports.jsx';
 import Qr from './pages/Qr.jsx';
 import Accounts from './pages/Accounts.jsx';
 
@@ -41,6 +42,7 @@ export default function App() {
         <Route path="/staff/salle" element={<Guard roles={['salle', 'gerant']}><Floor /></Guard>} />
         <Route path="/staff/gerant" element={<Guard roles={['gerant']}><Overview /></Guard>} />
         <Route path="/staff/gerant/carte" element={<Guard roles={['gerant']}><CarteAdmin /></Guard>} />
+        <Route path="/staff/gerant/rapports" element={<Guard roles={['gerant']}><Reports /></Guard>} />
         <Route path="/staff/gerant/qr" element={<Guard roles={['gerant']}><Qr /></Guard>} />
         <Route path="/staff/admin" element={<Guard roles={['superadmin']}><Accounts /></Guard>} />
         <Route path="/presentation" element={<Navigate to="/" replace />} />

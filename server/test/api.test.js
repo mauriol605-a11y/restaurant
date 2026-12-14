@@ -90,7 +90,7 @@ test('le prix est recalculé côté serveur et le personnel reçoit la commande 
   await new Promise(r => sock.on('connect', r));
   const got = new Promise(r => sock.once('order:new', r));
   const a = byName('Pizza Margherita'), b = byName('Café espresso');
-  const r = await api('POST', '/api/orders', { customerName: 'Afi', phone: '+229 01 97 00 00 00', table: 12, items: [{ dishId: a._id, qty: 1, price: 1 }, { dishId: b._id, qty: 2 }] });
+  const r = await api('POST', '/api/orders', { customerName: 'Afi', phone: '+229 01 97 00 00 00', table: 12, items: [{ dishId: a._id, qty: 1, price: 1, options: [{ name: 'Taille', label: 'Moyenne' }] }, { dishId: b._id, qty: 2 }] });
   assert.equal(r.status, 201);
   assert.equal(r.data.total, a.price + 2 * b.price);
   assert.equal(r.data.status, 'new');
@@ -145,4 +145,43 @@ test('seul le gérant modifie la carte, génère les QR et voit les stats', asyn
   const st = (await api('GET', '/api/stats', null, gerantToken)).data;
   assert.ok(st.orders >= 2 && st.revenue > 0);
   assert.equal((await api('GET', '/api/stats', null, staffToken)).status, 403);
+});
+
+test('options de plat : choix obligatoire, supplément ajouté au prix', async () => {
+  const pizza = byName('Pizza Margherita');
+  assert.ok(pizza.options.some(o => o.name === 'Taille' && o.required));
+  const base = { customerName: 'Opt', phone: '97000000', table: 5 };
+  assert.equal((await api('POST', '/api/orders', { ...base, items: [{ dishId: pizza._id, qty: 1 }] })).status, 400);
+  assert.equal((await api('POST', '/api/orders', { ...base, items: [{ dishId: pizza._id, qty: 1, options: [{ name: 'Taille', label: 'Énorme' }] }] })).status, 400);
+  const r = await api('POST', '/api/orders', { ...base, items: [{ dishId: pizza._id, qty: 2, options: [{ name: 'Taille', label: 'Grande' }, { name: 'Suppléments', label: 'Olives' }] }] });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.total, (5000 + 1500 + 300) * 2);
+  assert.equal(r.data.items[0].options.length, 2);
+});
+
+test('annulation : le client avant la cuisine avec son téléphone, le personnel ensuite', async () => {
+  const d = byName('Spaghetti');
+  const mk = async () => (await api('POST', '/api/orders', { customerName: 'Ann', phone: '96111111', table: 6, items: [{ dishId: d._id, qty: 1 }] })).data;
+  const a = await mk();
+  assert.equal((await api('PATCH', `/api/orders/${a._id}/cancel`, { phone: '00000000' })).status, 403);
+  const ok = await api('PATCH', `/api/orders/${a._id}/cancel`, { phone: '96111111' });
+  assert.equal(ok.status, 200); assert.equal(ok.data.status, 'cancelled');
+  assert.equal((await api('PATCH', `/api/orders/${a._id}/cancel`, { phone: '96111111' })).status, 409);
+  const b = await mk();
+  await api('PATCH', `/api/orders/${b._id}/status`, { status: 'preparing' }, cuisineToken);
+  assert.equal((await api('PATCH', `/api/orders/${b._id}/cancel`, { phone: '96111111' })).status, 409);
+  const st = await api('PATCH', `/api/orders/${b._id}/cancel`, { reason: 'Plat épuisé' }, staffToken);
+  assert.equal(st.status, 200); assert.equal(st.data.cancelReason, 'Plat épuisé');
+  const lookup = (await api('POST', '/api/orders/lookup', { table: 6, phone: '96111111' })).data;
+  assert.equal(lookup.length, 0);
+});
+
+test('rapports et export CSV réservés au gérant, annulées exclues du chiffre', async () => {
+  assert.equal((await api('GET', '/api/reports', null, staffToken)).status, 403);
+  const r = (await api('GET', '/api/reports', null, gerantToken)).data;
+  assert.ok(r.orders >= 1 && r.cancelled >= 2 && r.days.length === 7 && r.dishes.length >= 1);
+  const csv = await fetch(base + '/api/reports/export.csv', { headers: { authorization: 'Bearer ' + gerantToken } });
+  assert.equal(csv.status, 200);
+  assert.match(await csv.text(), /"Numéro";"Date"/);
+  assert.equal((await fetch(base + '/api/reports/export.csv')).status, 401);
 });

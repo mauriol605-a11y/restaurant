@@ -14,9 +14,12 @@ export function Provider({ children }) {
   const qty = (id) => cart.filter(l => l.dishId === id).reduce((s, l) => s + l.qty, 0);
   const add = (dish, extra = {}) => setCart(c => {
     const note = extra.note || '';
-    const i = c.findIndex(l => l.dishId === dish._id && l.note === note);
+    const options = extra.options || [];
+    const key = options.map(o => o.name + ':' + o.label).join('|');
+    const i = c.findIndex(l => l.dishId === dish._id && l.note === note && (l.options || []).map(o => o.name + ':' + o.label).join('|') === key);
     if (i >= 0) return c.map((l, j) => j === i ? { ...l, qty: l.qty + (extra.qty || 1) } : l);
-    return [...c, { dishId: dish._id, name: dish.name, price: dish.price, photo: dish.photo, note, qty: extra.qty || 1 }];
+    const unit = dish.price + options.reduce((t, o) => t + (o.extra || 0), 0);
+    return [...c, { dishId: dish._id, name: dish.name, price: unit, photo: dish.photo, note, options, qty: extra.qty || 1 }];
   });
   const dec = (dishId) => setCart(c => {
     const i = c.findLastIndex(l => l.dishId === dishId);

@@ -5,7 +5,17 @@ import AdminLayout from './AdminLayout.jsx';
 const CATS = ['Pizzas', 'Pâtes', 'Burgers', 'Glaces', 'Boissons'];
 const STATIONS = ['chaud', 'froid', 'dessert', 'bar'];
 const ALL = ['Lait', 'Gluten', 'Fruits à coque', 'Œufs', 'Poisson', 'Arachides'];
-const PHOTOS = ['akara', 'brochette', 'alloco', 'poulet', 'capitaine', 'poisson', 'igname', 'graine', 'riz', 'ananas', 'fruits', 'bissap', 'jus'];
+const PHOTOS = ['pizza1', 'pizza2', 'pizza3', 'pizza4', 'pates1', 'pates2', 'pates3', 'burger1', 'burger2', 'glace1', 'glace2', 'glace3', 'glace4', 'cafe1', 'cafe2'];
+
+// Options saisies en texte, une ligne par option : « Taille* : Moyenne, Grande +1500 » (* = obligatoire)
+const optsToText = (opts = []) => opts.map(o => `${o.name}${o.required ? '*' : ''} : ${o.choices.map(c => c.label + (c.extra ? ` +${c.extra}` : '')).join(', ')}`).join('\n');
+const textToOpts = (t = '') => t.split('\n').map(l => l.trim()).filter(Boolean).flatMap(l => {
+  const i = l.indexOf(':');
+  if (i < 1) return [];
+  const head = l.slice(0, i).trim();
+  const choices = l.slice(i + 1).split(',').map(c => c.trim()).filter(Boolean).map(c => { const m = c.match(/^(.*?)\s*\+\s*(\d+)$/); return m ? { label: m[1].trim(), extra: Number(m[2]) } : { label: c, extra: 0 }; });
+  return choices.length ? [{ name: head.replace(/\*$/, '').trim(), required: head.endsWith('*'), choices }] : [];
+});
 const EMPTY = { name: '', description: '', price: '', category: 'Pizzas', station: 'chaud', photo: '/img/pizza3.jpg', allergens: [], available: true, featured: false };
 
 export default function CarteAdmin() {
@@ -20,7 +30,7 @@ export default function CarteAdmin() {
     e.preventDefault(); setErr('');
     const price = Math.round(Number(String(edit.price).replace(/\s/g, '').replace(',', '.')));
     if (!edit.name.trim() || !(price >= 0) || Number.isNaN(price)) return setErr('Un nom et un prix en FCFA sont requis.');
-    try { await api(edit._id ? `/dishes/${edit._id}` : '/dishes', { method: edit._id ? 'PUT' : 'POST', body: { ...edit, price }, auth: true }); setEdit(null); load(); } catch (e2) { setErr(e2.message); }
+    try { await api(edit._id ? `/dishes/${edit._id}` : '/dishes', { method: edit._id ? 'PUT' : 'POST', body: { ...edit, price, options: textToOpts(edit.optionsText) }, auth: true }); setEdit(null); load(); } catch (e2) { setErr(e2.message); }
   };
   const del = async () => { if (!edit._id || !confirm(`Supprimer « ${edit.name} » ?`)) return; try { await api(`/dishes/${edit._id}`, { method: 'DELETE', auth: true }); setEdit(null); load(); } catch (e) { setErr(e.message); } };
   const set = (k) => (e) => setEdit({ ...edit, [k]: e.target.value });
@@ -35,7 +45,7 @@ export default function CarteAdmin() {
             {dishes.filter(d => d.category === cat).map(d => (
               <div key={d._id} className="dishrow" style={{ background: edit?._id === d._id ? 'var(--sand)' : undefined }}>
                 <div className="tile" style={{ width: 56, height: 56, borderRadius: 14 }}><img src={d.photo} alt="" /></div>
-                <button className="grow" style={{ background: 'none', border: 0, padding: 0, fontWeight: 700, textAlign: 'left', minWidth: 140 }} onClick={() => setEdit({ ...d })}>{d.name}<div className="mute" style={{ fontSize: 13, fontWeight: 500 }}>{fcfa(d.price)}</div></button>
+                <button className="grow" style={{ background: 'none', border: 0, padding: 0, fontWeight: 700, textAlign: 'left', minWidth: 140 }} onClick={() => setEdit({ ...d, optionsText: optsToText(d.options) })}>{d.name}<div className="mute" style={{ fontSize: 13, fontWeight: 500 }}>{fcfa(d.price)}</div></button>
                 <span style={{ fontSize: 13, fontWeight: 700, color: d.available ? 'var(--green)' : 'var(--mute)' }}>{d.available ? 'Disponible' : 'Épuisé'}</span>
                 <button className={'sw' + (d.available ? ' on' : '')} onClick={() => toggle(d)} role="switch" aria-checked={d.available} aria-label={`${d.name} disponible`} />
               </div>))}
@@ -51,6 +61,9 @@ export default function CarteAdmin() {
             <label className="col grow" style={{ gap: 6 }}><span className="lbl">Catégorie</span><select className="in" value={edit.category} onChange={set('category')}>{CATS.map(c => <option key={c}>{c}</option>)}</select></label></div>
           <label className="col" style={{ gap: 6 }}><span className="lbl">Poste en cuisine</span><select className="in" value={edit.station} onChange={set('station')}>{STATIONS.map(c => <option key={c}>{c}</option>)}</select></label>
           <label className="col" style={{ gap: 6 }}><span className="lbl">Description</span><textarea className="in" value={edit.description} onChange={set('description')} /></label>
+          <label className="col" style={{ gap: 6 }}><span className="lbl">Options au choix (une par ligne)</span>
+            <textarea className="in" rows={3} value={edit.optionsText ?? optsToText(edit.options)} onChange={set('optionsText')} placeholder={'Taille* : Moyenne, Grande +1500\nSuppléments : Olives +300, Fromage +500'} />
+            <span className="mute" style={{ fontSize: 12 }}>« * » après le nom = choix obligatoire. « +1500 » = supplément en FCFA.</span></label>
           <div><div className="lbl" style={{ marginBottom: 8 }}>Allergènes</div><div className="row wrap" style={{ gap: 8 }}>{ALL.map(a => { const on = edit.allergens.includes(a); return <button type="button" key={a} className="btn sm" style={{ height: 36, background: on ? 'var(--ink)' : 'var(--sand)', color: on ? '#fff' : 'var(--ink)' }} onClick={() => setEdit({ ...edit, allergens: on ? edit.allergens.filter(x => x !== a) : [...edit.allergens, a] })}>{a}</button>; })}</div></div>
           <label className="row" style={{ gap: 8 }}><input type="checkbox" checked={edit.featured} onChange={e => setEdit({ ...edit, featured: e.target.checked })} /> Suggestion du chef</label>
           <div className="row"><button className="btn red" style={{ flex: 1 }}>Enregistrer</button>{edit._id && <button type="button" className="btn line sm" onClick={del}>Supprimer</button>}</div>
@@ -59,3 +72,4 @@ export default function CarteAdmin() {
     </AdminLayout>
   );
 }
+

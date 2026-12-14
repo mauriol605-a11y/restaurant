@@ -20,7 +20,20 @@ export const DISHES = [
   { name: 'Café glacé', description: 'Espresso, glace et lait froid.', price: 2000, category: 'Boissons', photo: '/img/cafe2.jpg', allergens: ['Lactose'], station: 'bar' }
 ];
 
-const SEED_VERSION = 4;
+// Options proposées sur la carte de démonstration (le gérant peut les modifier).
+const PIZZA_OPTS = [
+  { name: 'Taille', required: true, choices: [{ label: 'Moyenne', extra: 0 }, { label: 'Grande', extra: 1500 }] },
+  { name: 'Suppléments', required: false, choices: [{ label: 'Double fromage', extra: 500 }, { label: 'Olives', extra: 300 }, { label: 'Piment', extra: 0 }] }
+];
+const OPTS = {
+  Pizzas: PIZZA_OPTS,
+  Pâtes: [{ name: 'Sauce', required: false, choices: [{ label: 'Parmesan en plus', extra: 300 }, { label: 'Piment', extra: 0 }] }],
+  Burgers: [{ name: 'Cuisson', required: true, choices: [{ label: 'À point', extra: 0 }, { label: 'Bien cuit', extra: 0 }] }, { name: 'Supplément', required: false, choices: [{ label: 'Frites', extra: 1000 }, { label: 'Fromage', extra: 300 }] }],
+  Glaces: [{ name: 'Parfum', required: true, choices: [{ label: 'Vanille', extra: 0 }, { label: 'Chocolat', extra: 0 }, { label: 'Fraise', extra: 0 }] }]
+};
+for (const d of DISHES) if (OPTS[d.category] && !d.name.startsWith('Cornet') && !d.name.startsWith('Burgers duo') && !d.name.startsWith('Coupe')) d.options = OPTS[d.category];
+
+const SEED_VERSION = 5;
 
 // Au premier lancement : la carte de démonstration et le compte super admin.
 // Les comptes de la cuisine, de la salle et du gérant se créent ensuite dans l'espace super admin.

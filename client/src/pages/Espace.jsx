@@ -5,6 +5,7 @@ import { useLive } from '../useLive.js';
 import { useStore } from '../store.jsx';
 import { Back, CallButtons, Icon, StatusPill, hhmm } from '../components.jsx';
 import { BRAND } from '../brand.js';
+import { askNotify, canNotify, notifyReady } from '../alerts.js';
 
 // « Mon espace » : le tableau de bord du client à sa table.
 export default function Espace() {
@@ -16,13 +17,17 @@ export default function Espace() {
   const [err, setErr] = useState('');
   const load = useCallback(() => ids.length ? api('/orders/batch', { method: 'POST', body: { ids } }).then(setOrders).catch(e => setErr(e.message)) : setOrders([]), [ids.join(',')]); // eslint-disable-line
   useEffect(() => { load(); }, [load]);
-  useLive({ orderIds: ids }, { 'order:updated': (o) => setOrders(a => (a || []).map(x => x._id === o._id ? o : x)), connect: load });
+  const [readyMsg, setReadyMsg] = useState(null);
+  const [askable, setAskable] = useState(canNotify());
+  useLive({ orderIds: ids }, { 'order:updated': (o) => {
+    setOrders(a => { const prev = (a || []).find(x => x._id === o._id); if (prev && prev.status !== 'ready' && o.status === 'ready') { notifyReady(o); setReadyMsg(o); } return (a || []).map(x => x._id === o._id ? o : x); });
+  }, connect: load });
   if (!customer.name) return <Navigate to="/" replace />;
 
   const call = async (type) => { try { await api('/calls', { method: 'POST', body: { table: Number(customer.table), type, customerName: customer.name } }); setSent(type); } catch (e) { setErr(e.message); } };
   const list = orders || [];
-  const total = list.reduce((s, o) => s + o.total, 0);
-  const active = list.filter(o => o.status !== 'served').length;
+  const total = list.filter(o => o.status !== 'cancelled').reduce((s, o) => s + o.total, 0);
+  const active = list.filter(o => o.status !== 'served' && o.status !== 'cancelled').length;
   const quit = () => { if (confirm('Quitter la table ? Votre panier et vos commandes seront effacés de cet appareil.')) { leave(); nav('/', { replace: true }); } };
 
   return (
@@ -40,6 +45,8 @@ export default function Espace() {
       </div>
       <div className="page" style={{ paddingTop: 18 }}>
         {state?.justSent && <div className="ok" role="status">Commande n° {state.justSent} envoyée en cuisine. Vous suivez son avancement ici en direct.</div>}
+        {readyMsg && <div className="ok ready-banner" role="alert"><b>Votre plat est prêt !</b> Commande n° {readyMsg.number} : un serveur arrive à votre table.</div>}
+        {askable && ids.length > 0 && <button className="btn soft sm" onClick={async () => { await askNotify(); setAskable(false); }}><Icon name="bell" size={18} /> Me prévenir quand mon plat est prêt</button>}
         {err && <div className="err" role="alert">{err}</div>}
         {sent && <div className="ok" role="status">{sent === 'bill' ? 'Addition demandée : un serveur arrive.' : 'Un serveur arrive à votre table.'}</div>}
         <div className="sec-title"><h2 className="h">Mes commandes</h2><Link to="/carte" className="pill-btn"><Icon name="plus" size={18} stroke={2.6} />Commander</Link></div>

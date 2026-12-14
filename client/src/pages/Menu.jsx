@@ -8,16 +8,18 @@ import { BRAND } from '../brand.js';
 
 const CATS = ['Pizzas', 'Pâtes', 'Burgers', 'Glaces', 'Boissons'];
 
-export function Qty({ dish }) {
+export function Qty({ dish, onNeed }) {
   const { qty, add, dec } = useStore();
   const q = qty(dish._id);
   if (!dish.available) return null;
+  const needs = dish.options?.length > 0;
+  const plus = () => (needs ? onNeed?.() : add(dish));
   return q ? (
     <div className="stepper" onClick={(e) => e.stopPropagation()}>
-      <button aria-label="Retirer" onClick={() => dec(dish._id)}>−</button><span>{q}</span><button aria-label="Ajouter" onClick={() => add(dish)}>+</button>
+      <button aria-label="Retirer" onClick={() => dec(dish._id)}>−</button><span>{q}</span><button aria-label="Ajouter" onClick={plus}>+</button>
     </div>
   ) : (
-    <button className="add" aria-label={`Ajouter ${dish.name}`} onClick={(e) => { e.stopPropagation(); add(dish); }}>+</button>
+    <button className="add" aria-label={`Ajouter ${dish.name}`} onClick={(e) => { e.stopPropagation(); plus(); }}>+</button>
   );
 }
 
@@ -56,14 +58,14 @@ export default function Menu() {
             <div className="chef" onClick={() => setOpen(featured)}>
               <img src={featured.photo} alt="" />
               <div className="t"><div><span style={{ background: 'var(--butter)', color: 'var(--ink)', fontSize: 11, fontWeight: 800, borderRadius: 6, padding: '3px 7px' }}>SUGGESTION DU CHEF</span><div className="h" style={{ fontSize: 22, marginTop: 6 }}>{featured.name} · {fcfa(featured.price)}</div></div>
-                <button className="add" style={{ position: 'static', background: '#fff', color: 'var(--ink)', flex: 'none' }} aria-label={`Ajouter ${featured.name}`} onClick={(e) => { e.stopPropagation(); add(featured); }}>+</button></div>
+                <button className="add" style={{ position: 'static', background: '#fff', color: 'var(--ink)', flex: 'none' }} aria-label={`Ajouter ${featured.name}`} onClick={(e) => { e.stopPropagation(); featured.options?.length ? setOpen(featured) : add(featured); }}>+</button></div>
             </div>
           )}
           {list.map(d => (
             <div key={d._id} className={'dish' + (d.available ? '' : ' off')} onClick={() => setOpen(d)}>
               <div className="grow"><div className="name">{d.name}</div><div className="mute" style={{ fontSize: 12.5, marginTop: 2 }}>{d.description}</div>
                 <div className="price" style={{ color: d.available ? 'var(--ink)' : 'var(--amber)' }}>{d.available ? fcfa(d.price) : 'Indisponible ce soir'}</div></div>
-              <div className="img"><div className="tile"><img src={d.photo} alt="" style={d.available ? null : { filter: 'grayscale(1)' }} /></div><Qty dish={d} /></div>
+              <div className="img"><div className="tile"><img src={d.photo} alt="" style={d.available ? null : { filter: 'grayscale(1)' }} /></div><Qty dish={d} onNeed={() => setOpen(d)} /></div>
             </div>
           ))}
         </div>
@@ -78,6 +80,11 @@ function Detail({ dish, onClose }) {
   const { add } = useStore();
   const [n, setN] = useState(1);
   const [note, setNote] = useState('');
+  const [pick, setPick] = useState({});
+  const opts = dish.options || [];
+  const chosen = opts.flatMap(o => { const c = o.choices.find(x => x.label === pick[o.name]); return c ? [{ name: o.name, label: c.label, extra: c.extra || 0 }] : []; });
+  const missing = opts.find(o => o.required && !pick[o.name]);
+  const unit = dish.price + chosen.reduce((t, o) => t + o.extra, 0);
   return (
     <div className="modal" onClick={onClose}>
       <div className="box" role="dialog" aria-label={dish.name} onClick={(e) => e.stopPropagation()}>
@@ -88,15 +95,24 @@ function Detail({ dish, onClose }) {
         <div className="col" style={{ padding: '20px 20px 0', gap: 14 }}>
           <div className="row" style={{ alignItems: 'flex-start' }}><div className="grow"><h2 className="h" style={{ margin: 0, fontSize: 28, lineHeight: 1.04 }}>{dish.name}</h2><div className="mute" style={{ marginTop: 6, fontSize: 14 }}>{dish.description}</div></div><div className="h" style={{ fontSize: 20, textAlign: 'right' }}>{fcfa(dish.price)}</div></div>
           {dish.allergens?.length > 0 && <div className="row wrap" style={{ gap: 8 }}>{dish.allergens.map(a => <span key={a} className="pill" style={{ background: '#FFEFD8', color: 'var(--amber)' }}>{a}</span>)}</div>}
+          {opts.map(o => (
+            <div key={o.name} className="col" style={{ gap: 8 }}>
+              <span className="lbl">{o.name}{o.required ? ' · obligatoire' : ' · facultatif'}</span>
+              <div className="row wrap" style={{ gap: 8 }}>{o.choices.map(c => {
+                const on = pick[o.name] === c.label;
+                return <button type="button" key={c.label} className={'opt' + (on ? ' on' : '')} aria-pressed={on} onClick={() => setPick({ ...pick, [o.name]: on && !o.required ? undefined : c.label })}>{c.label}{c.extra > 0 && <small> +{fcfa(c.extra)}</small>}</button>;
+              })}</div>
+            </div>))}
           <label className="col" style={{ gap: 6 }}><span className="lbl">Une précision ?</span><input className="in" value={note} onChange={e => setNote(e.target.value)} placeholder="Peu pimenté, sans oignon…" maxLength={120} /></label>
           <div className="row">
             <div className="row" style={{ background: 'var(--sand)', borderRadius: 28, height: 56, fontWeight: 800, gap: 0 }}>
               <button className="round" style={{ background: 'none', width: 46, height: 56 }} onClick={() => setN(Math.max(1, n - 1))} aria-label="Moins">−</button><span style={{ minWidth: 18, textAlign: 'center' }}>{n}</span><button className="round" style={{ background: 'none', width: 46, height: 56 }} onClick={() => setN(n + 1)} aria-label="Plus">+</button>
             </div>
-            <button className="btn red grow" disabled={!dish.available} onClick={() => { add(dish, { qty: n, note: note.trim() }); onClose(); }}>{dish.available ? `Ajouter · ${fcfa(dish.price * n)}` : 'Indisponible'}</button>
+            <button className="btn red grow" disabled={!dish.available || !!missing} onClick={() => { add(dish, { qty: n, note: note.trim(), options: chosen }); onClose(); }}>{!dish.available ? 'Indisponible' : missing ? `Choisissez : ${missing.name}` : `Ajouter · ${fcfa(unit * n)}`}</button>
           </div>
         </div>
       </div>
     </div>
   );
 }
+

@@ -149,8 +149,17 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
       if (!d) return bad(res, 'Plat introuvable');
       if (!d.available) return bad(res, `« ${d.name} » n'est plus disponible`, 409);
       if (!Number.isInteger(qty) || qty < 1 || qty > 20) return bad(res, 'Quantité invalide');
-      total += d.price * qty;
-      lines.push({ dish: d._id, name: d.name, price: d.price, qty, note: String(i.note || '').slice(0, 200), photo: d.photo, station: d.station });
+      const picked = [];
+      for (const o of d.options || []) {
+        const sel = (Array.isArray(i.options) ? i.options : []).find(x => x && x.name === o.name);
+        const ch = sel && o.choices.find(c => c.label === sel.label);
+        if (sel && !ch) return bad(res, `Option invalide pour « ${d.name} »`);
+        if (!ch && o.required) return bad(res, `Choisissez « ${o.name} » pour ${d.name}`);
+        if (ch) picked.push({ name: o.name, label: ch.label, extra: ch.extra || 0 });
+      }
+      const unit = d.price + picked.reduce((s, p) => s + p.extra, 0);
+      total += unit * qty;
+      lines.push({ dish: d._id, name: d.name, price: unit, qty, options: picked, note: String(i.note || '').slice(0, 200), photo: d.photo, station: d.station });
     }
     const order = await Order.create({
       number: await nextOrderNumber(), table: tableNo, customerName: String(customerName).trim().slice(0, 60),
@@ -177,7 +186,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
   app.post('/api/orders/lookup', wrap(async (req, res) => {
     const { table, phone } = req.body || {};
     const since = new Date(Date.now() - 6 * 3600 * 1000);
-    const orders = await Order.find({ table: Number(table), phone: String(phone || '').trim(), createdAt: { $gte: since } }).sort({ createdAt: 1 });
+    const orders = await Order.find({ table: Number(table), phone: String(phone || '').trim(), createdAt: { $gte: since }, status: { $ne: 'cancelled' } }).sort({ createdAt: 1 });
     res.json(orders);
   }));
 
@@ -200,6 +209,31 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     if (status === 'served' && req.user.role === 'cuisine') return bad(res, 'Seule la salle peut marquer une commande servie', 403);
     o.status = status;
     o.set(`times.${status}`, new Date());
+    await o.save();
+    emit('order:updated', o);
+    emit('order:updated', o, `order:${o.id}`);
+    res.json(o);
+  }));
+
+  // Annulation : le client le peut tant que la cuisine n'a pas commencé (nom + téléphone requis),
+  // le personnel jusqu'au service, avec un motif.
+  app.patch('/api/orders/:id/cancel', wrap(async (req, res) => {
+    if (!validId(req.params.id)) return bad(res, 'Commande introuvable', 404);
+    const o = await Order.findById(req.params.id);
+    if (!o) return bad(res, 'Commande introuvable', 404);
+    if (o.status === 'served' || o.status === 'cancelled') return bad(res, 'Cette commande ne peut plus être annulée', 409);
+    const h = req.headers.authorization || '';
+    let by = 'client';
+    if (h.startsWith('Bearer ')) {
+      try { const p = jwt.verify(h.slice(7), SECRET); by = p.name || p.role; } catch { return bad(res, 'Session expirée', 401); }
+    } else {
+      if (String(req.body?.phone || '').trim() !== o.phone) return bad(res, 'Téléphone incorrect', 403);
+      if (o.status !== 'new') return bad(res, 'La cuisine a déjà commencé : demandez à un serveur', 409);
+    }
+    o.status = 'cancelled';
+    o.cancelledBy = by;
+    o.cancelReason = String(req.body?.reason || (by === 'client' ? 'Annulée par le client' : '')).slice(0, 120);
+    o.set('times.cancelled', new Date());
     await o.save();
     emit('order:updated', o);
     emit('order:updated', o, `order:${o.id}`);
@@ -255,11 +289,54 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
 
   app.get('/api/stats', manager, wrap(async (req, res) => {
     const since = new Date(); since.setHours(0, 0, 0, 0);
-    const orders = await Order.find({ createdAt: { $gte: since } });
+    const orders = await Order.find({ createdAt: { $gte: since }, status: { $ne: 'cancelled' } });
     const total = orders.reduce((s, o) => s + o.total, 0);
     const prepTimes = orders.filter(o => o.times?.ready).map(o => (o.times.ready - o.createdAt) / 60000);
     const avgPrep = prepTimes.length ? prepTimes.reduce((a, b) => a + b, 0) / prepTimes.length : 0;
     res.json({ orders: orders.length, revenue: total, basket: orders.length ? Math.round(total / orders.length) : 0, avgPrepMinutes: Math.round(avgPrep * 10) / 10 });
+  }));
+
+  // ---------- Rapports (gérant) ----------
+  const range = (q) => {
+    const day = (s, end) => { const d = /^\d{4}-\d{2}-\d{2}$/.test(s || '') ? new Date(s + 'T00:00:00') : null; if (d && end) d.setDate(d.getDate() + 1); return d; };
+    const to = day(q.to, true) || (() => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + 1); return d; })();
+    const from = day(q.from) || new Date(to.getTime() - 7 * 86400000);
+    return [from, to];
+  };
+  const ymd = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+  app.get('/api/reports', manager, wrap(async (req, res) => {
+    const [from, to] = range(req.query);
+    const all = await Order.find({ createdAt: { $gte: from, $lt: to } }).sort({ createdAt: 1 });
+    const ok = all.filter(o => o.status !== 'cancelled');
+    const days = {}, dishes = {}, hours = Array(24).fill(0);
+    for (let d = new Date(from); d < to; d.setDate(d.getDate() + 1)) days[ymd(d)] = { date: ymd(d), orders: 0, revenue: 0 };
+    for (const o of ok) {
+      const k = ymd(o.createdAt);
+      (days[k] ||= { date: k, orders: 0, revenue: 0 }); days[k].orders++; days[k].revenue += o.total;
+      hours[o.createdAt.getHours()]++;
+      for (const i of o.items) { const x = (dishes[i.name] ||= { name: i.name, qty: 0, revenue: 0 }); x.qty += i.qty; x.revenue += i.price * i.qty; }
+    }
+    const revenue = ok.reduce((s, o) => s + o.total, 0);
+    res.json({
+      from: ymd(from), to: ymd(new Date(to.getTime() - 86400000)),
+      orders: ok.length, cancelled: all.length - ok.length, revenue, basket: ok.length ? Math.round(revenue / ok.length) : 0,
+      days: Object.values(days).sort((a, b) => a.date.localeCompare(b.date)),
+      dishes: Object.values(dishes).sort((a, b) => b.qty - a.qty),
+      hours
+    });
+  }));
+
+  app.get('/api/reports/export.csv', manager, wrap(async (req, res) => {
+    const [from, to] = range(req.query);
+    const orders = await Order.find({ createdAt: { $gte: from, $lt: to } }).sort({ createdAt: 1 });
+    const cell = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+    const rows = [['Numéro', 'Date', 'Heure', 'Table', 'Client', 'Téléphone', 'Statut', 'Plats', 'Total FCFA', 'Motif annulation']];
+    for (const o of orders) rows.push([o.number, ymd(o.createdAt), o.createdAt.toTimeString().slice(0, 5), o.table, o.customerName, o.phone, o.status,
+      o.items.map(i => `${i.qty}x ${i.name}${i.options?.length ? ' (' + i.options.map(p => p.label).join(', ') + ')' : ''}`).join(' | '), o.total, o.cancelReason]);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="commandes-${ymd(from)}.csv"`);
+    res.send('\uFEFF' + rows.map(r => r.map(cell).join(';')).join('\r\n'));
   }));
 
   // ---------- Erreurs ----------
@@ -284,6 +361,7 @@ function pickDish(b = {}, partial = false) {
   if (!partial || b.featured !== undefined) out.featured = !!b.featured;
   set('allergens', Array.isArray(b.allergens) ? b.allergens : []);
   set('station', b.station);
+  if (!partial || b.options !== undefined) out.options = (Array.isArray(b.options) ? b.options : []).slice(0, 6).map(o => ({ name: String(o?.name || '').trim().slice(0, 40), required: !!o?.required, choices: (Array.isArray(o?.choices) ? o.choices : []).slice(0, 12).map(c => ({ label: String(c?.label || '').trim().slice(0, 40), extra: Math.max(0, Math.round(Number(c?.extra) || 0)) })).filter(c => c.label) })).filter(o => o.name && o.choices.length);
   for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
   return out;
 }

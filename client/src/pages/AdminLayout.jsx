@@ -15,6 +15,7 @@ export default function AdminLayout({ active, image = 'cuisine', title, subtitle
     ['cuisine', '/staff/cuisine', 'Cuisine'],
     ['salle', '/staff/salle', 'Salle'],
     ['carte', '/staff/gerant/carte', 'La carte'],
+    ['rapports', '/staff/gerant/rapports', 'Rapports'],
     ['qr', '/staff/gerant/qr', 'QR codes des tables']
   ];
   const out = () => { setStaff(null); nav('/staff'); };

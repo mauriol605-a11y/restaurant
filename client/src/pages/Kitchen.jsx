@@ -3,6 +3,7 @@ import { api } from '../api.js';
 import { useLive, useTick } from '../useLive.js';
 import { StaffShell, mins, mmss } from './Staff.jsx';
 import { Icon } from '../components.jsx';
+import { beep, printTicket } from '../alerts.js';
 
 const LIMIT = 15 * 60; // 15 min = ticket « en retard »
 const STATIONS = [['all', 'Tous'], ['chaud', 'Chaud'], ['froid', 'Froid'], ['dessert', 'Desserts'], ['bar', 'Bar']];
@@ -12,19 +13,28 @@ export default function Kitchen() {
   const [orders, setOrders] = useState([]);
   const [station, setStation] = useState('all');
   const [err, setErr] = useState('');
+  const [sound, setSound] = useState(() => localStorage.getItem('kitchenSound') === '1');
+  const soundRef = React.useRef(sound);
+  soundRef.current = sound;
+  const toggleSound = () => { const v = !sound; setSound(v); localStorage.setItem('kitchenSound', v ? '1' : '0'); if (v) beep(2); };
   const load = useCallback(() => api('/orders?status=new,preparing,ready', { auth: true }).then(setOrders).catch(e => setErr(e.message)), []);
   useEffect(() => { load(); }, [load]);
   const token = JSON.parse(localStorage.getItem('staff') || '{}').token;
   useLive({ token }, {
     connect: load,
-    'order:new': (o) => setOrders(a => a.some(x => x._id === o._id) ? a : [...a, o]),
-    'order:updated': (o) => setOrders(a => o.status === 'served' ? a.filter(x => x._id !== o._id) : a.map(x => x._id === o._id ? o : x))
+    'order:new': (o) => { if (soundRef.current) beep(3); setOrders(a => a.some(x => x._id === o._id) ? a : [...a, o]); },
+    'order:updated': (o) => setOrders(a => (o.status === 'served' || o.status === 'cancelled') ? a.filter(x => x._id !== o._id) : a.map(x => x._id === o._id ? o : x))
   });
   useTick(1000);
 
   const advance = async (o) => {
     const next = o.status === 'new' ? 'preparing' : 'ready';
     try { const u = await api(`/orders/${o._id}/status`, { method: 'PATCH', body: { status: next }, auth: true }); setOrders(a => a.map(x => x._id === u._id ? u : x)); } catch (e) { setErr(e.message); }
+  };
+  const cancel = async (o) => {
+    const reason = prompt(`Annuler la commande n° ${o.number} ? Motif :`, 'Plat épuisé');
+    if (reason === null) return;
+    try { await api(`/orders/${o._id}/cancel`, { method: 'PATCH', body: { reason }, auth: true }); setOrders(a => a.filter(x => x._id !== o._id)); } catch (e) { setErr(e.message); }
   };
   const inStation = (o) => station === 'all' || o.items.some(i => i.station === station);
   const col = (st) => orders.filter(o => o.status === st && inStation(o));
@@ -48,9 +58,10 @@ export default function Kitchen() {
         <div className="tk-items">{items.map((i, k) => (
           <div key={k} className="item">
             <div className="phw"><div className="tile" style={{ width: 56, height: 56, borderRadius: 16 }}><img src={i.photo} alt="" /></div><span className="q">{i.qty}</span></div>
-            <div><b>{i.name}</b>{i.note && <div className={'in-note' + (ALLERGY.test(i.note) ? ' al' : '')}>{i.note}</div>}</div>
+            <div><b>{i.name}</b>{i.options?.length > 0 && <div className="in-note">{i.options.map(p => p.label).join(' · ')}</div>}{i.note && <div className={'in-note' + (ALLERGY.test(i.note) ? ' al' : '')}>{i.note}</div>}</div>
           </div>))}</div>
         {o.note && <div className={'tk-note' + (allergy ? ' al' : '')}>{allergy ? <Icon name="alert" size={16} /> : null}<span>{allergy ? '' : 'Remarque : '}{o.note}</span></div>}
+        <div className="tk-tools"><button onClick={() => printTicket(o)}>Imprimer</button><button onClick={() => cancel(o)}>Annuler</button></div>
         {o.status === 'new' && <button className="tk-btn start" onClick={() => advance(o)}>Lancer la préparation</button>}
         {o.status === 'preparing' && <button className="tk-btn done" onClick={() => advance(o)}><Icon name="check" size={20} stroke={3} /> Plat prêt</button>}
         {o.status === 'ready' && <div className="tk-wait">Prêt depuis {Math.max(1, Math.floor(mins(o.times?.ready || o.updatedAt) / 60))} min · en attente du serveur</div>}
@@ -69,7 +80,7 @@ export default function Kitchen() {
 
   return (
     <StaffShell title="Cuisine" subtitle="Les commandes arrivent ici en direct. Lancez la préparation, puis marquez le plat prêt."
-      tabs={<div className="tabs">{STATIONS.map(([k, l]) => <button key={k} className={'tab' + (station === k ? ' on' : '')} onClick={() => setStation(k)}>{l}<b>{count(k)}</b></button>)}</div>}>
+      tabs={<div className="tabs"><button className={'tab' + (sound ? ' on' : '')} onClick={toggleSound} aria-pressed={sound}><Icon name="bell" size={16} />{sound ? 'Son activé' : 'Activer le son'}</button>{STATIONS.map(([k, l]) => <button key={k} className={'tab' + (station === k ? ' on' : '')} onClick={() => setStation(k)}>{l}<b>{count(k)}</b></button>)}</div>}>
       {err && <div className="err" role="alert">{err}</div>}
       <div className="kanban">
         <Column st="new" title="Nouvelles" hint="Aucune nouvelle commande." cls="c-new" />
@@ -79,4 +90,5 @@ export default function Kitchen() {
     </StaffShell>
   );
 }
+
 

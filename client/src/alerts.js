@@ -1,0 +1,45 @@
+// Signal sonore (sans fichier audio) et impression de ticket pour la cuisine.
+let ctx;
+export function beep(times = 2) {
+  try {
+    ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+    for (let i = 0; i < times; i++) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = i % 2 ? 660 : 880;
+      const t = ctx.currentTime + i * 0.28;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+      o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + 0.25);
+    }
+  } catch { /* son indisponible */ }
+}
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+export function printTicket(o) {
+  const w = window.open('', '_blank', 'width=380,height=600');
+  if (!w) return false;
+  const time = new Date(o.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const lines = o.items.map(i => `<div class="l"><b>${esc(i.qty)}×</b> ${esc(i.name)}${(i.options || []).length ? `<div class="s">${esc(i.options.map(p => p.label).join(', '))}</div>` : ''}${i.note ? `<div class="s">» ${esc(i.note)}</div>` : ''}</div>`).join('');
+  w.document.write(`<!doctype html><meta charset="utf-8"><title>Ticket ${esc(o.number)}</title><style>
+    @page{size:80mm auto;margin:4mm}body{font:15px/1.35 monospace;margin:0;color:#000}
+    h1{font-size:34px;margin:0;text-align:center}.c{text-align:center}.l{padding:6px 0;border-bottom:1px dashed #000;font-size:17px}.s{font-size:13px;padding-left:22px}
+    .n{border:2px solid #000;padding:6px;margin-top:8px;font-weight:bold}</style>
+    <div class="c">Ci Gusta · CUISINE</div><h1>TABLE ${esc(o.table)}</h1>
+    <div class="c">${esc(o.customerName)} · n° ${esc(o.number)} · ${esc(time)}</div><hr>${lines}
+    ${o.note ? `<div class="n">REMARQUE : ${esc(o.note)}</div>` : ''}`);
+  w.document.close();
+  w.focus();
+  setTimeout(() => { w.print(); w.close(); }, 250);
+  return true;
+}
+
+// Prévient le client que son plat est prêt : vibration, bip et notification système si autorisée.
+export function notifyReady(o) {
+  try { navigator.vibrate?.([200, 100, 200, 100, 400]); } catch { /* ignoré */ }
+  beep(3);
+  try {
+    if ('Notification' in window && Notification.permission === 'granted') new Notification('Votre plat est prêt !', { body: `Commande n° ${o.number} · un serveur arrive à la table ${o.table}.`, icon: '/brand/favicon.png' });
+  } catch { /* ignoré */ }
+}
+export const canNotify = () => 'Notification' in window && Notification.permission === 'default';
+export const askNotify = () => ('Notification' in window ? Notification.requestPermission() : Promise.resolve('denied'));

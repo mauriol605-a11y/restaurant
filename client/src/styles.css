@@ -472,3 +472,22 @@ textarea.in{height:auto;min-height:84px;padding:14px 16px;resize:vertical}
 .todo-item.call{background:#FFE9EE}.todo-item.serve{background:#E3F5EC}
 .todo-item:active{transform:scale(.98)}
 @media(max-width:700px){.ws-bar{padding:8px 12px}.ws-main{padding:14px 12px}.ws-user{display:none}}
+
+/* Options de plat, commande annulée */
+.opt{height:44px;padding:0 16px;border-radius:22px;border:1.5px solid var(--line);background:#fff;color:var(--ink);font-weight:700;font-size:14.5px;display:inline-flex;align-items:center;gap:6px}
+.opt small{color:var(--mute);font-weight:600}
+.opt.on{background:var(--teal);border-color:var(--teal);color:#fff}.opt.on small{color:rgba(255,255,255,.85)}
+.st.cancelled{background:#F1E6E6;color:#8A2B2B}
+.ord.cancelled{opacity:.7}
+
+.tk-tools{display:flex;gap:8px}.tk-tools button{flex:1;height:36px;border-radius:18px;border:1.5px solid var(--line);background:#fff;color:var(--mute);font-weight:700;font-size:13px}
+.link-danger{background:none;border:0;color:var(--pink);font-weight:700;font-size:13.5px;padding:6px;text-decoration:underline}
+
+/* Rapports */
+.rbars{display:flex;align-items:flex-end;gap:6px;height:200px}
+.rb{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px}
+.rb i{display:block;width:100%;max-width:46px;border-radius:8px 8px 3px 3px;background:linear-gradient(180deg,var(--teal),var(--teal-d))}
+.rb small{font-size:10.5px;color:var(--mute);white-space:nowrap}.rb span{font-size:11.5px;color:var(--mute);font-weight:600}
+.rbars.hours{height:160px}.rbars.hours i{background:linear-gradient(180deg,#E8873F,var(--red))}
+.rline{height:8px;border-radius:4px;background:var(--sand);margin-top:6px}.rline i{display:block;height:100%;border-radius:4px;background:var(--red)}
+.ready-banner{font-size:16px;border:2px solid var(--green);animation:pulse 1.6s 3}

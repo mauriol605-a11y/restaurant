@@ -17,7 +17,7 @@ export default function Cart() {
     if (customer.phone.replace(/\D/g, '').length < 8) return setErr('Indiquez un numéro de téléphone valide.');
     setBusy(true); setErr('');
     try {
-      const o = await api('/orders', { method: 'POST', body: { customerName: customer.name, phone: customer.phone, table: Number(customer.table), note, items: cart.map(l => ({ dishId: l.dishId, qty: l.qty, note: l.note })) } });
+      const o = await api('/orders', { method: 'POST', body: { customerName: customer.name, phone: customer.phone, table: Number(customer.table), note, items: cart.map(l => ({ dishId: l.dishId, qty: l.qty, note: l.note, options: (l.options || []).map(o => ({ name: o.name, label: o.label })) })) } });
       rememberOrder(o); setCart([]);
       nav('/espace', { replace: true, state: { justSent: o.number } });
     } catch (e) { setErr(e.message); setBusy(false); }
@@ -42,6 +42,7 @@ export default function Cart() {
                 <div className="tile ph-sq"><img src={l.photo} alt="" /></div>
                 <div className="grow">
                   <b className="nm">{l.name}</b>
+                  {l.options?.length > 0 && <div className="mute" style={{ fontSize: 12.5 }}>{l.options.map(o => o.label).join(' · ')}</div>}
                   {l.note && <div className="mute" style={{ fontSize: 12.5 }}>{l.note}</div>}
                   <div className="price">{fcfa(l.price * l.qty)}</div>
                 </div>

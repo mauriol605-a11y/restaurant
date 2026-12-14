@@ -18,7 +18,9 @@ const dishSchema = new Schema({
   available: { type: Boolean, default: true },
   featured: { type: Boolean, default: false },
   allergens: { type: [String], default: [] },
-  station: { type: String, enum: ['chaud', 'froid', 'dessert', 'bar'], default: 'chaud' }
+  station: { type: String, enum: ['chaud', 'froid', 'dessert', 'bar'], default: 'chaud' },
+  // Options au choix : ex. « Taille » → Moyenne / Grande (+1500)
+  options: [{ _id: false, name: { type: String, required: true, trim: true }, required: { type: Boolean, default: false }, choices: [{ _id: false, label: { type: String, required: true, trim: true }, extra: { type: Number, default: 0, min: 0 } }] }]
 }, { timestamps: true });
 
 const orderSchema = new Schema({
@@ -32,16 +34,20 @@ const orderSchema = new Schema({
     price: Number,
     qty: { type: Number, min: 1 },
     note: { type: String, default: '' },
+    options: [{ _id: false, name: String, label: String, extra: Number }],
     photo: String,
     station: String
   }],
   note: { type: String, default: '' },
   total: { type: Number, required: true },
-  status: { type: String, enum: ['new', 'preparing', 'ready', 'served'], default: 'new' },
+  status: { type: String, enum: ['new', 'preparing', 'ready', 'served', 'cancelled'], default: 'new' },
+  cancelReason: { type: String, default: '' },
+  cancelledBy: { type: String, default: '' },
   times: {
     preparing: Date,
     ready: Date,
-    served: Date
+    served: Date,
+    cancelled: Date
   }
 }, { timestamps: true });
 orderSchema.index({ status: 1, createdAt: 1 });
