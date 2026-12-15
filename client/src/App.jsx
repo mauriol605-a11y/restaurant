@@ -27,6 +27,7 @@ import Shifts from './pages/Shifts.jsx';
 import Presence from './pages/Presence.jsx';
 import Help from './pages/Help.jsx';
 import Kiosk from './pages/Kiosk.jsx';
+import Dashboard from './pages/Dashboard.jsx';
 
 function Guard({ roles, children }) {
   const s = getStaff();
@@ -64,7 +65,10 @@ export default function App() {
           <Route path="/staff/gerant/horaires" element={<Guard roles={['gerant']}><Shifts /></Guard>} />
           <Route path="/staff/gerant/presence" element={<Guard roles={['gerant']}><Presence /></Guard>} />
           <Route path="/staff/aide" element={<Guard roles={['cuisine', 'salle', 'gerant']}><Help /></Guard>} />
-          <Route path="/staff/admin" element={<Guard roles={['superadmin']}><Accounts /></Guard>} />
+          <Route path="/staff/admin" element={<Guard roles={['superadmin']}><Dashboard kind="systeme" /></Guard>} />
+          <Route path="/staff/admin/comptes" element={<Guard roles={['superadmin']}><Accounts /></Guard>} />
+          <Route path="/staff/tableau/cuisine" element={<Guard roles={['cuisine', 'gerant']}><Dashboard kind="cuisine" /></Guard>} />
+          <Route path="/staff/tableau/salle" element={<Guard roles={['salle', 'gerant']}><Dashboard kind="salle" /></Guard>} />
         </Route>
         <Route path="/presentation" element={<Navigate to="/" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />

@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import QRCode from 'qrcode';
 import mongoose from 'mongoose';
 import helmet from 'helmet';
-import { User, Dish, Order, Call, Counter, Audit, Setting, Shift, Attendance, FaceTemplate, nextOrderNumber, localDay, TABLE_COUNT } from './models.js';
+import { User, Dish, Order, Call, Counter, Audit, Setting, Shift, Attendance, FaceTemplate, Image, nextOrderNumber, localDay, TABLE_COUNT } from './models.js';
 import * as push from './push.js';
 import { recordError } from './alerts.js';
 import { ErrorLog } from './models.js';
@@ -30,7 +30,8 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
   const origins = corsOrigins();
   if (origins.length) app.use(cors({ origin: origins }));
   else if (!PROD) app.use(cors());
-  app.use(express.json({ limit: '100kb' }));
+  const small = express.json({ limit: '100kb' }), big = express.json({ limit: '700kb' });
+  app.use((req, res, next) => (req.path === '/api/upload' ? big : small)(req, res, next));
 
   // Limites de débit : connexion, commandes, appels, annulations, essais de code de table.
   const loginLimit = limiter({ name: 'login', windowMs: 15 * 60000, max: 10, message: 'Trop de tentatives de connexion. Réessayez dans 15 minutes.' });
@@ -151,11 +152,11 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
     const token = signToken(u);
     res.setHeader('Set-Cookie', sessionCookie(token, PROD));
     // Le navigateur n'a jamais accès au jeton (cookie HttpOnly). Les outils/scripts peuvent le demander explicitement.
-    res.json({ user: { id: u.id, name: u.name, role: u.role, email: u.email, totp: !!u.totpEnabled, need2fa: require2fa() && ['gerant', 'superadmin'].includes(u.role) && !u.totpEnabled }, ...(req.body.returnToken === true ? { token } : {}) });
+    res.json({ user: { id: u.id, name: u.name, role: u.role, email: u.email, avatar: u.avatar || '', totp: !!u.totpEnabled, need2fa: require2fa() && ['gerant', 'superadmin'].includes(u.role) && !u.totpEnabled }, ...(req.body.returnToken === true ? { token } : {}) });
   }));
 
   app.post('/api/auth/logout', (req, res) => { res.setHeader('Set-Cookie', clearCookie(PROD)); res.json({ ok: true }); });
-  app.get('/api/auth/me', staff, wrap(async (req, res) => { const u = await User.findById(req.user.id); res.json({ id: u.id, name: u.name, role: u.role, email: u.email, totp: !!u.totpEnabled, need2fa: require2fa() && ['gerant', 'superadmin'].includes(u.role) && !u.totpEnabled }); }));
+  app.get('/api/auth/me', staff, wrap(async (req, res) => { const u = await User.findById(req.user.id); res.json({ id: u.id, name: u.name, role: u.role, email: u.email, avatar: u.avatar || '', totp: !!u.totpEnabled, need2fa: require2fa() && ['gerant', 'superadmin'].includes(u.role) && !u.totpEnabled }); }));
 
   // Double authentification : activation par l'utilisateur (QR à scanner avec une application d'authentification).
   app.post('/api/auth/2fa/setup', staff, wrap(async (req, res) => {
@@ -205,7 +206,7 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
 
   // ---------- Comptes du personnel (super admin uniquement) ----------
   const ROLES = ['cuisine', 'salle', 'gerant', 'borne'];
-  const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, active: u.active !== false, createdAt: u.createdAt, locked: !!(u.lockedUntil && u.lockedUntil > new Date()), totp: !!u.totpEnabled, lastLoginAt: u.lastLoginAt });
+  const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, avatar: u.avatar || '', active: u.active !== false, createdAt: u.createdAt, locked: !!(u.lockedUntil && u.lockedUntil > new Date()), totp: !!u.totpEnabled, lastLoginAt: u.lastLoginAt });
   const emailOk = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
   app.get('/api/users', root, wrap(async (req, res) => res.json((await User.find().sort({ role: 1, name: 1 })).map(pub))));
@@ -272,6 +273,7 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
     const dish = await Dish.create(d);
     audit(req, 'plat créé', dish.name);
     emit('menu:updated', pubDish(dish), 'all');
+    emit('menu:added', { name: dish.name, category: dish.category, by: req.user.name });
     res.status(201).json(dish);
   }));
 
@@ -833,6 +835,83 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
     });
     res.json({ day, people, present: people.filter(p => p.status === 'present').length, late: people.filter(p => p.late).length, planned: people.filter(p => p.shifts.length).length });
   }));
+
+  // ---------- Images (photos de plats, photos de profil) ----------
+  const uploadLimit = limiter({ name: 'upload', windowMs: 60000, max: 20, message: 'Trop d\'envois. Patientez une minute.' });
+  app.post('/api/upload', staff, uploadLimit, wrap(async (req, res) => {
+    const kind = req.body?.kind === 'avatar' ? 'avatar' : 'dish';
+    if (kind === 'dish' && !['gerant', 'superadmin'].includes(req.user.role)) return bad(res, 'Réservé au gérant', 403);
+    const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(req.body?.data || '');
+    if (!m) return bad(res, 'Image non valide (JPEG attendu)');
+    const buf = Buffer.from(m[1], 'base64');
+    if (buf.length < 200 || buf.length > 500000 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) return bad(res, 'Image non valide ou trop lourde (500 Ko maximum)');
+    const img = await Image.create({ data: buf, kind, by: req.user.name });
+    res.status(201).json({ url: '/api/img/' + img.id });
+  }));
+  app.get('/api/img/:id', wrap(async (req, res) => {
+    if (!validId(req.params.id)) return bad(res, 'Image introuvable', 404);
+    const img = await Image.findById(req.params.id);
+    if (!img) return bad(res, 'Image introuvable', 404);
+    res.set({ 'Content-Type': img.mime, 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' });
+    res.send(img.data);
+  }));
+  app.patch('/api/auth/profile', staff, wrap(async (req, res) => {
+    const u = await User.findById(req.user.id);
+    if (!u) return bad(res, 'Compte introuvable', 404);
+    const { name, avatar } = req.body || {};
+    if (name !== undefined) { const n = String(name).trim(); if (n.length < 2 || n.length > 60) return bad(res, 'Le nom doit faire entre 2 et 60 caractères'); u.name = n; }
+    if (avatar !== undefined) { if (avatar !== '' && !/^\/api\/img\/[0-9a-f]{24}$/.test(avatar)) return bad(res, 'Photo non valide'); u.avatar = avatar; }
+    await u.save();
+    audit(req, 'profil modifié', u.name);
+    res.json({ id: u.id, name: u.name, role: u.role, email: u.email, avatar: u.avatar || '' });
+  }));
+
+  // ---------- Tableaux de bord par poste ----------
+  // cuisine : la production du jour ; salle : le service ; système : tout le restaurant, pour le super admin.
+  app.get('/api/dashboard/:kind', staff, wrap(async (req, res) => {
+    const kind = req.params.kind, role = req.user.role, boss = ['gerant', 'superadmin'].includes(role);
+    if (!['cuisine', 'salle', 'systeme'].includes(kind)) return bad(res, 'Tableau de bord introuvable', 404);
+    if (kind === 'systeme' ? role !== 'superadmin' : !(boss || role === kind)) return bad(res, 'Accès refusé', 403);
+    const since = new Date(); since.setHours(0, 0, 0, 0);
+    const today = await Order.find({ createdAt: { $gte: since } });
+    const live = today.filter(o => o.status !== 'cancelled');
+    const by = (st) => today.filter(o => o.status === st);
+    const mins = (d) => Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 60000));
+    const prep = live.filter(o => o.times?.ready && o.times?.preparing).map(o => (o.times.ready - o.times.preparing) / 60000);
+    const wait = live.filter(o => o.times?.preparing).map(o => (o.times.preparing - o.createdAt) / 60000);
+    const avg = (a) => (a.length ? Math.round((a.reduce((x, y) => x + y, 0) / a.length) * 10) / 10 : 0);
+    const hours = Array.from({ length: 24 }, () => 0);
+    for (const o of live) hours[new Date(o.createdAt).getHours()]++;
+    const top = {};
+    for (const o of live) for (const i of o.items) top[i.name] = (top[i.name] || 0) + i.qty;
+    const topDishes = Object.entries(top).sort((x, y) => y[1] - x[1]).slice(0, 5).map(([name, qty]) => ({ name, qty }));
+    if (kind === 'cuisine') {
+      const open = [...by('new'), ...by('preparing')];
+      const stations = {};
+      for (const o of open) for (const i of o.items) stations[i.station || 'chaud'] = (stations[i.station || 'chaud'] || 0) + i.qty;
+      const dishes = await Dish.find();
+      return res.json({ kind, toStart: by('new').length, preparing: by('preparing').length, ready: by('ready').length,
+        doneToday: by('ready').length + by('served').length, dishesMade: [...by('ready'), ...by('served')].reduce((s, o) => s + o.items.reduce((t, i) => t + i.qty, 0), 0),
+        avgPrep: avg(prep), avgWait: avg(wait), oldest: open.length ? mins(open.sort((x, y) => x.createdAt - y.createdAt)[0].createdAt) : 0,
+        stations, hours, topDishes, soldOut: dishes.filter(d => !d.available).map(d => d.name).slice(0, 8), low: dishes.filter(d => d.available && d.stock != null && d.stock <= Number(process.env.LOW_STOCK || 5)).map(d => ({ name: d.name, stock: d.stock })).slice(0, 8) });
+    }
+    if (kind === 'salle') {
+      const calls = await Call.find({ resolved: false }).sort({ createdAt: 1 });
+      const tables = new Set([...by('new'), ...by('preparing'), ...by('ready'), ...by('pending')].map(o => o.table));
+      return res.json({ kind, pending: by('pending').length, ready: by('ready').length, served: by('served').length, cancelled: by('cancelled').length,
+        tables: tables.size, calls: calls.map(c => ({ table: c.table, type: c.type, minutes: mins(c.createdAt) })),
+        oldestReady: by('ready').length ? mins(by('ready').sort((x, y) => x.createdAt - y.createdAt)[0].createdAt) : 0,
+        hours, topDishes, revenue: boss ? live.filter(o => o.status === 'served').reduce((s, o) => s + o.total, 0) : null });
+    }
+    // système (super admin)
+    const [users, dishCount, faces, logs, tables] = await Promise.all([User.find(), Dish.countDocuments(), FaceTemplate.countDocuments(), Audit.find().sort({ at: -1 }).limit(8), tableList().then(t => t.length)]);
+    const present = await Attendance.countDocuments({ day: localDay(), end: { $exists: false } }).catch(() => 0);
+    res.json({ kind, orders: live.length, revenue: live.reduce((s, o) => s + o.total, 0), pending: by('pending').length, inKitchen: by('new').length + by('preparing').length, ready: by('ready').length, served: by('served').length,
+      avgPrep: avg(prep), hours, topDishes, dishCount, tables, present, faces,
+      accounts: { total: users.length, active: users.filter(u => u.active).length, byRole: users.reduce((m2, u) => ({ ...m2, [u.role]: (m2[u.role] || 0) + 1 }), {}), without2fa: users.filter(u => ['gerant', 'superadmin'].includes(u.role) && !u.totpEnabled).length },
+      logs: logs.map(l => ({ at: l.at, actor: l.actor, action: l.action, detail: l.detail })) });
+  }));
+
   // ---------- Reconnaissance faciale (pointage) ----------
   // Le navigateur calcule un gabarit (128 nombres) à partir de la caméra ; le serveur le compare aux gabarits enregistrés.
   // Aucune photo n'est utilisée pour comparer. Une petite vignette est gardée FACE_PHOTO_DAYS jours comme preuve pour le gérant.
@@ -951,8 +1030,8 @@ function pickDish(b = {}, partial = false) {
   set('nameEn', typeof b.nameEn === 'string' ? b.nameEn.trim().slice(0, 80) : b.nameEn);
   set('descriptionEn', typeof b.descriptionEn === 'string' ? b.descriptionEn.trim().slice(0, 300) : b.descriptionEn);
   if (!partial || b.price !== undefined) out.price = Number(b.price);
-  set('category', b.category);
-  set('photo', b.photo);
+  set('category', typeof b.category === 'string' ? b.category.trim().slice(0, 30) : b.category);
+  if (!partial || b.photo !== undefined) { const ok = typeof b.photo === 'string' && /^\/(api\/)?img\/[\w.-]+$/.test(b.photo); if (ok) out.photo = b.photo; else if (!partial) out.photo = '/img/pizza3.jpg'; }
   if (!partial || b.available !== undefined) out.available = b.available !== false;
   if (!partial || b.featured !== undefined) out.featured = !!b.featured;
   if (!partial || b.stock !== undefined) { const n = b.stock === '' || b.stock == null ? null : Math.floor(Number(b.stock)); out.stock = Number.isFinite(n) && n >= 0 ? n : null; }

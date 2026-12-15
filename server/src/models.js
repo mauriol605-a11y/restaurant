@@ -8,6 +8,7 @@ const userSchema = new Schema({
   passwordHash: { type: String, required: true },
   role: { type: String, enum: ['cuisine', 'salle', 'gerant', 'superadmin', 'borne'], required: true },
   active: { type: Boolean, default: true },
+  avatar: { type: String, default: '' },
   tokenVersion: { type: Number, default: 0 },
   totpSecret: String,
   totpEnabled: { type: Boolean, default: false },
@@ -23,7 +24,7 @@ const dishSchema = new Schema({
   nameEn: { type: String, default: '' },
   descriptionEn: { type: String, default: '' },
   price: { type: Number, required: true, min: 0 }, // en centimes
-  category: { type: String, enum: ['Pizzas', 'Pâtes', 'Burgers', 'Glaces', 'Boissons'], required: true },
+  category: { type: String, trim: true, maxlength: 30, required: true },
   photo: { type: String, default: '' },
   available: { type: Boolean, default: true },
   // Stock : null = non suivi. Chaque commande le diminue ; à 0 le plat passe en « épuisé » tout seul.
@@ -114,6 +115,9 @@ const pushSchema = new Schema({ order: { type: Schema.Types.ObjectId, index: tru
 
 const counterSchema = new Schema({ _id: String, seq: { type: Number, default: 0 } });
 
+// Images envoyées par le personnel (photos de plats, photos de profil), stockées en base : elles suivent les sauvegardes.
+const imageSchema = new Schema({ data: { type: Buffer, required: true }, mime: { type: String, default: 'image/jpeg' }, kind: String, by: String }, { timestamps: true });
+export const Image = model('Image', imageSchema);
 export const User = model('User', userSchema);
 export const Dish = model('Dish', dishSchema);
 export const Order = model('Order', orderSchema);

@@ -471,7 +471,7 @@ test('rapports : par personne, comparaison avec la période précédente, écrit
   assert.ok(serveur.served >= 1 && serveur.collected >= 1 && serveur.servedRevenue >= o.total);
   assert.ok(chef.prepared >= 1);
   assert.ok(rep.previous.from && 'revenueChange' in rep.previous);
-  const day = new Date().toISOString().slice(0, 10);
+  const day = new Date().toLocaleDateString('sv-SE'); // date locale (et non UTC)
   const r = await fetch(`${base}/api/reports/export-compta.csv?from=${day}&to=${day}`, { headers: { authorization: 'Bearer ' + gerantToken } });
   const csv = await r.text();
   assert.match(csv, /"Journal";"Date";"Pièce";"Compte"/);
@@ -629,7 +629,8 @@ test('présence : pointage arrivée/départ, vue du gérant, correction manuelle
   assert.ok(log.some(l => /^pointage arrivée/.test(l.action)));
 });
 
-test('présence : un retard est signalé quand l\'horaire prévu est dépassé', async () => {
+test('présence : un retard est signalé quand l\'horaire prévu est dépassé', async (t) => {
+  if (new Date().getHours() === 0 && new Date().getMinutes() < 15) return t.skip('trop près de minuit : le délai de tolérance n\'est pas écoulé');
   const { Attendance, Shift, User, localDay } = await import('../src/models.js');
   const u = await User.findOne({ role: 'cuisine' });
   await Attendance.deleteMany({ user: u._id });
@@ -710,4 +711,49 @@ test('visage : les petites photos de preuve sont effacées après FACE_PHOTO_DAY
   assert.ok(n >= 1);
   assert.equal(await Attendance.countDocuments({ thumb: { $exists: true } }), 0);
   assert.ok(await Attendance.countDocuments() >= 1);
+});
+
+// ---------- Photos, profil, tableaux de bord ----------
+const JPEG = 'data:image/jpeg;base64,' + Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(400, 7)]).toString('base64');
+
+test('photos : le gérant envoie la photo d\'un plat, tout le monde peut la lire, un plat ne prend que nos images', async () => {
+  assert.equal((await api('POST', '/api/upload', { kind: 'dish', data: JPEG }, staffToken)).status, 403, 'photo de plat réservée au gérant');
+  assert.equal((await api('POST', '/api/upload', { kind: 'dish', data: 'data:image/png;base64,AAAA' }, gerantToken)).status, 400);
+  assert.equal((await api('POST', '/api/upload', { kind: 'dish', data: 'data:image/jpeg;base64,' + Buffer.alloc(600, 1).toString('base64') }, gerantToken)).status, 400, 'pas une vraie image JPEG');
+  const up = await api('POST', '/api/upload', { kind: 'dish', data: JPEG }, gerantToken);
+  assert.equal(up.status, 201); assert.match(up.data.url, /^\/api\/img\/[0-9a-f]{24}$/);
+  const r = await fetch(base + up.data.url); assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/jpeg');
+  const d = await api('POST', '/api/dishes', { name: 'Plat photo', price: 1500, category: 'Pizzas', photo: up.data.url }, gerantToken);
+  assert.equal(d.status, 201); assert.equal(d.data.photo, up.data.url);
+  const bad = await api('POST', '/api/dishes', { name: 'Plat piège', price: 1500, category: 'Pizzas', photo: 'https://evil.example/x.jpg' }, gerantToken);
+  assert.equal(bad.data.photo, '/img/pizza3.jpg', 'une adresse externe est refusée');
+});
+
+test('profil : chacun change sa photo et son nom, pas ceux des autres', async () => {
+  const up = await api('POST', '/api/upload', { kind: 'avatar', data: JPEG }, staffToken);
+  assert.equal(up.status, 201);
+  const p = await api('PATCH', '/api/auth/profile', { name: 'Awa Test', avatar: up.data.url }, staffToken);
+  assert.equal(p.status, 200); assert.equal(p.data.avatar, up.data.url); assert.equal(p.data.name, 'Awa Test');
+  assert.equal((await api('PATCH', '/api/auth/profile', { avatar: 'https://evil.example/x.jpg' }, staffToken)).status, 400);
+  assert.equal((await api('PATCH', '/api/auth/profile', { name: 'A' }, staffToken)).status, 400);
+  assert.equal((await api('GET', '/api/auth/me', null, staffToken)).data.avatar, up.data.url);
+});
+
+test('tableaux de bord : chaque poste voit le sien, le gérant la cuisine et la salle, seul le super admin le système', async () => {
+  const k = await api('GET', '/api/dashboard/cuisine', null, cuisineToken);
+  assert.equal(k.status, 200); assert.equal(typeof k.data.toStart, 'number'); assert.equal(k.data.hours.length, 24);
+  assert.equal((await api('GET', '/api/dashboard/salle', null, cuisineToken)).status, 403, 'la cuisine ne voit pas le tableau de la salle');
+  const s = await api('GET', '/api/dashboard/salle', null, staffToken);
+  assert.equal(s.status, 200); assert.equal(s.data.revenue, null, 'le chiffre d\'affaires reste réservé au gérant');
+  assert.equal((await api('GET', '/api/dashboard/salle', null, gerantToken)).status, 200);
+  assert.equal((await api('GET', '/api/dashboard/systeme', null, gerantToken)).status, 403);
+  const sys = await api('GET', '/api/dashboard/systeme', null, rootToken);
+  assert.equal(sys.status, 200); assert.ok(sys.data.accounts.total >= 3); assert.ok(Array.isArray(sys.data.logs));
+  assert.equal((await api('GET', '/api/dashboard/autre', null, rootToken)).status, 404);
+});
+
+test('carte : une nouvelle catégorie libre est acceptée et le personnel est prévenu', async () => {
+  const d = await api('POST', '/api/dishes', { name: 'Salade test', price: 2500, category: ' Salades ' }, gerantToken);
+  assert.equal(d.status, 201); assert.equal(d.data.category, 'Salades');
+  assert.ok((await api('GET', '/api/menu')).data.some(x => x.category === 'Salades'));
 });

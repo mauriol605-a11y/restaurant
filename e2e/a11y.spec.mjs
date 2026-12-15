@@ -26,8 +26,8 @@ test('pages client', async ({ page }) => {
 });
 
 for (const [email, paths] of [
-  ['gerant@e2e.test', ['/staff/cuisine', '/staff/salle', '/staff/gerant', '/staff/gerant/carte', '/staff/gerant/rapports', '/staff/gerant/journal', '/staff/gerant/presence', '/staff/gerant/tables', '/staff/gerant/qr', '/staff/gerant/horaires', '/staff/aide']],
-  [ROOT.email, ['/staff/admin']]
+  ['gerant@e2e.test', ['/staff/cuisine', '/staff/salle', '/staff/tableau/cuisine', '/staff/tableau/salle', '/staff/gerant', '/staff/gerant/carte', '/staff/gerant/rapports', '/staff/gerant/journal', '/staff/gerant/presence', '/staff/gerant/tables', '/staff/gerant/qr', '/staff/gerant/horaires', '/staff/aide']],
+  [ROOT.email, ['/staff/admin', '/staff/admin/comptes', '/staff/tableau/cuisine', '/staff/tableau/salle']]
 ]) {
   test('pages du personnel ' + email, async ({ page }) => {
     await page.goto('/staff'); await scan(page, 'connexion');

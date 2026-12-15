@@ -7,7 +7,7 @@ import { useStore } from '../store.jsx';
 import { Back, LangSwitch } from '../components.jsx';
 import { BRAND } from '../brand.js';
 
-const CATS = ['Pizzas', 'Pâtes', 'Burgers', 'Glaces', 'Boissons'];
+const BASE_CATS = ['Pizzas', 'Pâtes', 'Burgers', 'Glaces', 'Boissons'];
 
 export function Qty({ dish, onNeed }) {
   const { qty, add, dec } = useStore();
@@ -35,6 +35,7 @@ export default function Menu() {
   useEffect(() => { load(); }, []);
   useLive({}, { 'menu:updated': load });
   if (!customer.table || !customer.name) return <Navigate to={customer.table ? `/t/${customer.table}` : "/"} replace />;
+  const CATS = [...BASE_CATS, ...new Set((dishes || []).map(d => d.category).filter(c => !BASE_CATS.includes(c)))];
   const list = (dishes || []).filter(d => d.category === cat);
   const featured = (dishes || []).find(d => d.featured && d.available);
 

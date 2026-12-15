@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { getStaff, logout } from '../api.js';
-import { Logo, Icon } from '../components.jsx';
+import { Logo, Icon, Avatar } from '../components.jsx';
+import { useLive } from '../useLive.js';
 import { ROLE_LABEL } from '../roles.js';
 import { useAlarm, stopAlarm } from '../alerts.js';
 import PasswordButton from './PasswordButton.jsx';
@@ -15,6 +16,9 @@ export default function StaffFrame() {
   const [drawer, setDrawer] = useState(false);
   const [acct, setAcct] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [, bump] = useState(0);
+  const [toast, setToast] = useState('');
+  useLive({ staff: true }, { 'menu:added': (p) => { setToast(`Nouveau plat à la carte : ${p.name}${p.category ? ' (' + p.category + ')' : ''}`); setTimeout(() => setToast(''), 7000); } });
   const alarmMsg = useAlarm();
   const s = getStaff();
   if (!s) { window.location.replace('/staff'); return null; }
@@ -39,7 +43,7 @@ export default function StaffFrame() {
         <div className="ws-l"><Logo size={36} /></div>
         <div className="ws-r">
           <button className="ws-av" aria-haspopup="menu" aria-expanded={menu} title="Menu" onClick={() => setMenu(m => !m)}>
-            <span className="av" aria-hidden="true">{(s.user.name || '?').trim().charAt(0).toUpperCase()}</span>
+            <Avatar user={s.user} />
             <span className="ws-user"><b>{s.user.name}</b><small>{ROLE_LABEL[s.user.role]}</small></span>
           </button>
           {menu && <><div className="ws-scrim" onClick={() => setMenu(false)} />
@@ -51,16 +55,19 @@ export default function StaffFrame() {
             </div></>}
         </div>
       </header>
-      <PasswordButton hideTrigger open={acct} onClose={() => setAcct(false)} />
+      <PasswordButton hideTrigger open={acct} onClose={() => setAcct(false)} onProfile={() => bump(x => x + 1)} />
       {alarm}
+      {toast && <div className="toast-new" role="status"><Icon name="book" size={18} />{toast}<button aria-label="Fermer" onClick={() => setToast('')}><Icon name="x" size={16} /></button></div>}
+      <nav className="wk-tabs" aria-label="Pages"><Link to={`/staff/tableau/${s.user.role}`} className={pathname.startsWith('/staff/tableau') ? 'on' : ''}><Icon name="grid" size={17} />Tableau de bord</Link><Link to={s.user.role === 'cuisine' ? '/staff/cuisine' : '/staff/salle'} className={pathname.startsWith('/staff/tableau') || pathname === '/staff/aide' ? '' : 'on'}><Icon name={s.user.role === 'cuisine' ? 'flame' : 'utensils'} size={17} />{s.user.role === 'cuisine' ? 'Écran de cuisine' : 'Service en salle'}</Link></nav>
       <main className="main wk"><Outlet context={{ kind: 'worker' }} /></main>
     </div>
   );
 
   const groups = [
-    ['Service', [['/staff/gerant', 'Vue d\'ensemble', 'grid'], ['/staff/cuisine', 'Cuisine', 'flame'], ['/staff/salle', 'Salle', 'utensils']]],
+    ['Tableaux de bord', [...(root ? [['/staff/admin', 'Système', 'shield']] : []), ['/staff/gerant', 'Vue d\'ensemble', 'grid'], ['/staff/tableau/cuisine', 'Tableau cuisine', 'flame'], ['/staff/tableau/salle', 'Tableau salle', 'utensils']]],
+    ['Service en direct', [['/staff/cuisine', 'Écran de cuisine', 'flame'], ['/staff/salle', 'Service en salle', 'utensils']]],
     ['Gestion', [['/staff/gerant/carte', 'La carte', 'book'], ['/staff/gerant/rapports', 'Rapports', 'chart'], ['/staff/gerant/tables', 'Plan de salle', 'list'], ['/staff/gerant/qr', 'QR codes des tables', 'qr'], ['/staff/gerant/horaires', 'Horaires du personnel', 'calendar'], ['/staff/gerant/presence', 'Présence du personnel', 'check']]],
-    ['Administration', [...(root ? [['/staff/admin', 'Comptes du personnel', 'user']] : []), ['/staff/gerant/journal', 'Journal des actions', 'shield'], ['/staff/aide', 'Aide et guides', 'help']]]
+    ['Administration', [...(root ? [['/staff/admin/comptes', 'Comptes du personnel', 'user']] : []), ['/staff/gerant/journal', 'Journal des actions', 'shield'], ['/staff/aide', 'Aide et guides', 'help']]]
   ];
   return (
     <div className="admin">
@@ -79,15 +86,16 @@ export default function StaffFrame() {
         </nav>
         {!root && <PunchButton className="side-punch" />}
         <div className="side-user">
-          <span className="av" aria-hidden="true">{(s.user.name || '?').trim().charAt(0).toUpperCase()}</span>
+          <Avatar user={s.user} />
           <span className="who"><b>{s.user.name}</b><small>{ROLE_LABEL[s.user.role]}</small></span>
           <button className="ico" title="Mon compte" aria-label="Mon compte" onClick={() => { setDrawer(false); setAcct(true); }}><Icon name="user" size={18} /></button>
           <button className="ico" title="Se déconnecter" aria-label="Se déconnecter" onClick={out}><Icon name="logout" size={18} /></button>
         </div>
       </aside>
-      <PasswordButton hideTrigger open={acct} onClose={() => setAcct(false)} />
+      <PasswordButton hideTrigger open={acct} onClose={() => setAcct(false)} onProfile={() => bump(x => x + 1)} />
       <div className="main-col">
         {alarm}
+        {toast && <div className="toast-new" role="status"><Icon name="book" size={18} />{toast}<button aria-label="Fermer" onClick={() => setToast('')}><Icon name="x" size={16} /></button></div>}
         <main className="main"><Outlet context={{ kind: 'admin' }} /></main>
       </div>
     </div>

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { seedUsers, customerStart, staffLogin, PW } from './helpers.mjs';
+import { seedUsers, customerStart, staffLogin, PW, ROOT } from './helpers.mjs';
 
 let codes;
 test.beforeAll(async ({ request }) => { codes = await seedUsers(request); });
@@ -106,7 +106,7 @@ test('cadre fixe : la barre latérale ne se recharge pas quand on change de page
   await staffLogin(page, 'gerant@e2e.test');
   await page.goto('/staff/gerant');
   await page.evaluate(() => { document.querySelector('.side').dataset.keep = 'oui'; });
-  for (const nom of ['Cuisine', 'Salle', 'Rapports', 'Journal des actions', 'Vue d\'ensemble']) {
+  for (const nom of ['Écran de cuisine', 'Service en salle', 'Tableau cuisine', 'Rapports', 'Journal des actions', 'Vue d\'ensemble']) {
     await page.locator('.side').getByRole('link', { name: nom, exact: true }).click();
     await expect(page.locator('main h1')).toBeVisible();
     expect(await page.evaluate(() => document.querySelector('.side')?.dataset.keep), nom).toBe('oui');
@@ -140,4 +140,57 @@ test('visage : la borne de pointage affiche la caméra et réclame un visage', a
   await expect(page.locator('video')).toBeVisible();
   await expect(page.getByRole('status').first()).toContainText(/Chargement|Placez|Démarrage|Regardez|Rapprochez|Centrez/, { timeout: 60000 });
   await expect(page.locator('.side')).toHaveCount(0);
+});
+
+// petite image PNG valide (1 pixel) : le navigateur la recadre et la convertit en JPEG avant l'envoi
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+
+test('tableaux de bord : cuisine, salle et super admin ont chacun le leur', async ({ page }) => {
+  await staffLogin(page, 'cuisine@e2e.test');
+  await page.goto('/staff/tableau/cuisine');
+  await expect(page.getByRole('heading', { name: /Tableau de bord · Cuisine/ })).toBeVisible();
+  await expect(page.getByText('Plats préparés')).toBeVisible();
+  await page.goto('/staff/tableau/salle'); // pas son poste : retour à sa page
+  await expect(page).toHaveURL(/staff\/cuisine/);
+  await page.getByRole('link', { name: 'Tableau de bord' }).click();
+  await expect(page.getByRole('heading', { name: /Cuisine/ })).toBeVisible();
+});
+
+test('tableaux de bord : le super admin voit le système et tous les espaces', async ({ page }) => {
+  await staffLogin(page, ROOT.email);
+  await page.goto('/staff/admin');
+  await expect(page.getByRole('heading', { name: /Tableau de bord · Système/ })).toBeVisible();
+  await expect(page.getByText('Accéder à chaque espace')).toBeVisible();
+  await expect(page.getByText('Équipe et sécurité')).toBeVisible();
+  await page.goto('/staff/tableau/salle'); await expect(page.getByRole('heading', { name: /Tableau de bord · Salle/ })).toBeVisible();
+  await page.goto('/staff/admin/comptes'); await expect(page.getByRole('heading', { name: 'Comptes du personnel' })).toBeVisible();
+});
+
+test('mon compte : photo de profil et changement de nom', async ({ page }) => {
+  await staffLogin(page, 'cuisine@e2e.test');
+  await page.locator('.ws-av').click();
+  await page.getByRole('menuitem', { name: 'Mon compte' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Mon compte' });
+  await expect(dlg.locator('.acct-hero')).toBeVisible();
+  await dlg.getByLabel('Changer ma photo de profil').setInputFiles({ name: 'moi.png', mimeType: 'image/png', buffer: PNG });
+  await expect(dlg.getByText('Photo de profil mise à jour.')).toBeVisible();
+  await expect(dlg.locator('.acct-photo img')).toHaveAttribute('src', /\/api\/img\//);
+  await dlg.getByRole('tab', { name: 'Sécurité' }).click();
+  await expect(dlg.getByText('Double authentification', { exact: true })).toBeVisible();
+});
+
+test('la carte : ajouter un plat avec sa photo et une nouvelle catégorie, la salle est prévenue', async ({ browser }) => {
+  const g = await (await browser.newContext()).newPage(), s = await (await browser.newContext()).newPage();
+  await staffLogin(s, 'salle@e2e.test'); await s.goto('/staff/salle');
+  await staffLogin(g, 'gerant@e2e.test'); await g.goto('/staff/gerant/carte');
+  await g.getByRole('button', { name: 'Ajouter un plat' }).click();
+  await g.getByLabel('Nom', { exact: true }).fill('Salade du chef');
+  await g.getByLabel('Prix (FCFA)').fill('3500');
+  await g.getByLabel('Catégorie').selectOption('__new');
+  await g.getByPlaceholder('ex. Salades').fill('Salades');
+  await g.locator('.dish-photo input[type=file]').setInputFiles({ name: 'salade.png', mimeType: 'image/png', buffer: PNG });
+  await expect(g.locator('.dish-photo img')).toHaveAttribute('src', /\/api\/img\//);
+  await g.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(g.getByText(/« Salade du chef » est ajouté à la carte/)).toBeVisible();
+  await expect(s.getByText(/Nouveau plat à la carte : Salade du chef/)).toBeVisible();
 });

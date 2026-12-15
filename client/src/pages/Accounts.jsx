@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { ROLE_LABEL } from '../roles.js';
+import { Avatar } from '../components.jsx';
 import AdminLayout from './AdminLayout.jsx';
 
 const genPassword = () => { const c = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; const a = new Uint32Array(12); crypto.getRandomValues(a); return Array.from(a, n => c[n % c.length]).join(''); };
@@ -53,7 +54,7 @@ export default function Accounts() {
       <div className="panel" style={{ padding: 0 }}>
         {users.map(u => (
           <div key={u.id} className="dishrow">
-            <span className="h" style={{ width: 44, height: 44, borderRadius: 14, background: 'var(--sand)', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}>{u.name.slice(0, 1).toUpperCase()}</span>
+            <Avatar user={u} size={44} />
             <div className="grow" style={{ minWidth: 160 }}><b>{u.name}</b><div className="mute" style={{ fontSize: 13.5, overflowWrap: 'anywhere' }}>{u.email}</div></div>
             <span className="pill">{ROLE_LABEL[u.role]}</span>
             {u.role !== 'superadmin' && <>
