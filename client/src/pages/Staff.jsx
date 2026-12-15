@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { getStaff, setStaff } from '../api.js';
 import { Back, Logo } from '../components.jsx';
 import { home, ROLE_LABEL } from '../roles.js';
+import PasswordButton from './PasswordButton.jsx';
 
 export const mins = (d) => Math.max(0, Math.floor((Date.now() - new Date(d)) / 1000));
 export const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -23,6 +24,7 @@ export function StaffShell({ title, subtitle, tabs, children }) {
         <div className="ws-tabs">{tabs}</div>
         <div className="ws-r">
           <span className="ws-user"><b>{s.user.name}</b><small>{ROLE_LABEL[s.user.role]}</small></span>
+          <PasswordButton />
           <button className="ws-quit" onClick={out}>Quitter</button>
         </div>
       </header>

@@ -16,6 +16,7 @@ import Overview from './pages/Overview.jsx';
 import CarteAdmin from './pages/CarteAdmin.jsx';
 import Reports from './pages/Reports.jsx';
 import Privacy from './pages/Privacy.jsx';
+import Journal from './pages/Journal.jsx';
 import Qr from './pages/Qr.jsx';
 import Accounts from './pages/Accounts.jsx';
 
@@ -45,6 +46,7 @@ export default function App() {
         <Route path="/staff/gerant" element={<Guard roles={['gerant']}><Overview /></Guard>} />
         <Route path="/staff/gerant/carte" element={<Guard roles={['gerant']}><CarteAdmin /></Guard>} />
         <Route path="/staff/gerant/rapports" element={<Guard roles={['gerant']}><Reports /></Guard>} />
+        <Route path="/staff/gerant/journal" element={<Guard roles={['gerant']}><Journal /></Guard>} />
         <Route path="/staff/gerant/qr" element={<Guard roles={['gerant']}><Qr /></Guard>} />
         <Route path="/staff/admin" element={<Guard roles={['superadmin']}><Accounts /></Guard>} />
         <Route path="/presentation" element={<Navigate to="/" replace />} />

@@ -4,17 +4,17 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import jwt from 'jsonwebtoken';
 import { Server } from 'socket.io';
 import { createApp } from './app.js';
 import { connectDb } from './db.js';
 import { seed } from './seed.js';
-import { jwtSecret, corsOrigins, retentionDays } from './config.js';
+import { corsOrigins, retentionDays, jwtSecret } from './config.js';
+import { verifyToken } from './auth.js';
 import { purgePersonalData } from './privacy.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 4000);
-const SECRET = jwtSecret();
+jwtSecret();
 
 await connectDb();
 await seed();
@@ -23,10 +23,10 @@ let app;
 const httpServer = http.createServer((req, res) => app(req, res));
 const origins = corsOrigins();
 const io = new Server(httpServer, { cors: origins.length ? { origin: origins } : process.env.NODE_ENV === 'production' ? undefined : { origin: '*' } });
-io.on('connection', (socket) => {
+io.on('connection', async (socket) => {
   socket.join('all');
   const { token, orderId, orderIds } = socket.handshake.auth || {};
-  if (token) { try { jwt.verify(token, SECRET); socket.join('staff'); } catch { /* ignoré */ } }
+  if (token) { const u = await verifyToken(token); if (u) { socket.data.userId = u.id; socket.join('staff'); } }
   if (orderId) socket.join(`order:${orderId}`);
   if (Array.isArray(orderIds)) orderIds.slice(0, 30).forEach((id) => socket.join(`order:${id}`));
 });

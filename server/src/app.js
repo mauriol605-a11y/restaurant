@@ -1,14 +1,15 @@
 import express from 'express';
 import cors from 'cors';
-import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import QRCode from 'qrcode';
 import mongoose from 'mongoose';
 import helmet from 'helmet';
-import { User, Dish, Order, Call, Counter, nextOrderNumber, TABLE_COUNT } from './models.js';
+import { User, Dish, Order, Call, Counter, Audit, nextOrderNumber, TABLE_COUNT } from './models.js';
+import { verifyToken, signToken, passwordProblem } from './auth.js';
 import { jwtSecret, requireTableCode, tableCode, sameCode, limiter, corsOrigins, PROD } from './config.js';
 
-const SECRET = jwtSecret();
+jwtSecret(); // refuse de démarrer en production sans secret solide
+const DUMMY_HASH = bcrypt.hashSync('mot-de-passe-factice', 11);
 const ROLE_ORDER = { cuisine: 1, salle: 1, gerant: 2 };
 
 export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
@@ -55,19 +56,23 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
   const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
   const validId = (id) => mongoose.isValidObjectId(id);
 
-  const auth = (minRole) => (req, res, next) => {
+  // Le rôle vient toujours de la base (jamais du jeton) : un compte désactivé ou révoqué est refusé immédiatement.
+  const auth = (minRole) => async (req, res, next) => {
     const h = req.headers.authorization || '';
     const token = h.startsWith('Bearer ') ? h.slice(7) : null;
     if (!token) return bad(res, 'Authentification requise', 401);
-    try {
-      const p = jwt.verify(token, SECRET);
-      req.user = p;
-      const top = p.role === 'superadmin';
-      if (minRole && !top && p.role !== 'gerant' && !(minRole === 'staff' && ROLE_ORDER[p.role]) && p.role !== minRole) return bad(res, 'Accès refusé', 403);
-      if (minRole === 'superadmin' && !top) return bad(res, 'Accès refusé', 403);
-      next();
-    } catch { bad(res, 'Session expirée', 401); }
+    const p = await verifyToken(token).catch(() => null);
+    if (!p) return bad(res, 'Session expirée', 401);
+    req.user = p;
+    const top = p.role === 'superadmin';
+    if (minRole && !top && p.role !== 'gerant' && !(minRole === 'staff' && ROLE_ORDER[p.role]) && p.role !== minRole) return bad(res, 'Accès refusé', 403);
+    if (minRole === 'superadmin' && !top) return bad(res, 'Accès refusé', 403);
+    next();
   };
+  // Journal des actions du personnel (sans bloquer la requête).
+  const audit = (req, action, detail = '') => { Audit.create({ actor: req.user?.name || req.body?.email || '?', role: req.user?.role || '', action, detail: String(detail).slice(0, 300), ip: req.ip }).catch(() => {}); };
+  // Déconnecte immédiatement les écrans temps réel d'un compte révoqué.
+  const kick = (userId) => io && io.sockets.sockets.forEach(s => { if (s.data?.userId === String(userId)) s.disconnect(true); });
   const staff = auth('staff');
   const manager = auth('gerant');
   const root = auth('superadmin');
@@ -79,15 +84,53 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     const { email, password } = req.body || {};
     if (!email || !password) return bad(res, 'E-mail et mot de passe requis');
     const u = await User.findOne({ email: String(email).toLowerCase().trim() });
-    if (!u || !(await bcrypt.compare(String(password), u.passwordHash))) return bad(res, 'Identifiants incorrects', 401);
+    // Même durée de calcul que le compte existe ou non (pas de devinette d'adresses).
+    const okPw = await bcrypt.compare(String(password), u ? u.passwordHash : DUMMY_HASH);
+    if (u && u.lockedUntil && u.lockedUntil > new Date()) {
+      audit(req, 'connexion.verrouillé', email);
+      return bad(res, 'Compte verrouillé après trop d\'échecs. Réessayez dans 15 minutes ou demandez au super admin de le débloquer.', 423);
+    }
+    if (!u || !okPw) {
+      if (u) {
+        u.failedLogins = (u.failedLogins || 0) + 1;
+        if (u.failedLogins >= 5) { u.lockedUntil = new Date(Date.now() + 15 * 60000); u.failedLogins = 0; audit(req, 'compte.verrouillé', u.email); }
+        await u.save();
+      }
+      audit(req, 'connexion.échec', email);
+      return bad(res, 'Identifiants incorrects', 401);
+    }
     if (u.active === false) return bad(res, 'Ce compte est désactivé. Contactez l\'administrateur.', 403);
-    const token = jwt.sign({ id: u.id, role: u.role, name: u.name }, SECRET, { expiresIn: '12h' });
-    res.json({ token, user: { id: u.id, name: u.name, role: u.role, email: u.email } });
+    u.failedLogins = 0; u.lockedUntil = undefined; u.lastLoginAt = new Date();
+    await u.save();
+    req.user = { name: u.name, role: u.role };
+    audit(req, 'connexion', u.email);
+    res.json({ token: signToken(u), user: { id: u.id, name: u.name, role: u.role, email: u.email } });
+  }));
+
+  // Changer son propre mot de passe : les autres appareils sont déconnectés.
+  app.patch('/api/auth/password', staff, loginLimit, wrap(async (req, res) => {
+    const { current, password } = req.body || {};
+    const u = await User.findById(req.user.id);
+    if (!u || !(await bcrypt.compare(String(current || ''), u.passwordHash))) return bad(res, 'Mot de passe actuel incorrect', 403);
+    const problem = passwordProblem(password, u.email);
+    if (problem) return bad(res, problem);
+    u.passwordHash = await bcrypt.hash(String(password), 11);
+    u.tokenVersion = (u.tokenVersion || 0) + 1;
+    await u.save();
+    kick(u.id);
+    audit(req, 'mot de passe modifié', u.email);
+    res.json({ token: signToken(u) });
+  }));
+
+  // Journal des actions (gérant et super admin).
+  app.get('/api/audit', manager, wrap(async (req, res) => {
+    const limit = Math.min(Number(req.query.limit) || 200, 500);
+    res.json(await Audit.find().sort({ at: -1 }).limit(limit));
   }));
 
   // ---------- Comptes du personnel (super admin uniquement) ----------
   const ROLES = ['cuisine', 'salle', 'gerant'];
-  const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, active: u.active !== false, createdAt: u.createdAt });
+  const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, active: u.active !== false, createdAt: u.createdAt, locked: !!(u.lockedUntil && u.lockedUntil > new Date()), lastLoginAt: u.lastLoginAt });
   const emailOk = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
   app.get('/api/users', root, wrap(async (req, res) => res.json((await User.find().sort({ role: 1, name: 1 })).map(pub))));
@@ -97,10 +140,12 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     if (!name || !String(name).trim()) return bad(res, 'Le nom est requis');
     if (!emailOk(String(email || '').trim())) return bad(res, 'Adresse e-mail invalide');
     if (!ROLES.includes(role)) return bad(res, 'Poste invalide');
-    if (!password || String(password).length < 8) return bad(res, 'Le mot de passe doit faire au moins 8 caractères');
     const mail = String(email).toLowerCase().trim();
+    const problem = passwordProblem(password, mail);
+    if (problem) return bad(res, problem);
     if (await User.findOne({ email: mail })) return bad(res, 'Cette adresse e-mail est déjà utilisée', 409);
-    const u = await User.create({ name: String(name).trim(), email: mail, role, passwordHash: await bcrypt.hash(String(password), 10) });
+    const u = await User.create({ name: String(name).trim(), email: mail, role, passwordHash: await bcrypt.hash(String(password), 11) });
+    audit(req, 'compte créé', `${u.email} (${role})`);
     res.status(201).json(pub(u));
   }));
 
@@ -108,13 +153,18 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     if (!validId(req.params.id)) return bad(res, 'Compte introuvable', 404);
     const u = await User.findById(req.params.id);
     if (!u) return bad(res, 'Compte introuvable', 404);
-    const { name, role, active, password } = req.body || {};
+    const { name, role, active, password, unlock } = req.body || {};
     if (u.role === 'superadmin' && (role !== undefined || active === false)) return bad(res, 'Le compte super admin ne peut pas être modifié ainsi', 409);
     if (name !== undefined) { if (!String(name).trim()) return bad(res, 'Le nom est requis'); u.name = String(name).trim(); }
     if (role !== undefined) { if (!ROLES.includes(role)) return bad(res, 'Poste invalide'); u.role = role; }
     if (active !== undefined) u.active = !!active;
-    if (password !== undefined && password !== '') { if (String(password).length < 8) return bad(res, 'Le mot de passe doit faire au moins 8 caractères'); u.passwordHash = await bcrypt.hash(String(password), 10); }
+    let revoke = (role !== undefined && role !== u.role) || active === false;
+    if (password !== undefined && password !== '') { const problem = passwordProblem(password, u.email); if (problem) return bad(res, problem); u.passwordHash = await bcrypt.hash(String(password), 11); revoke = true; }
+    if (unlock) { u.lockedUntil = undefined; u.failedLogins = 0; }
+    if (revoke) u.tokenVersion = (u.tokenVersion || 0) + 1;
     await u.save();
+    if (revoke) kick(u.id);
+    audit(req, 'compte modifié', `${u.email}${revoke ? ' (sessions révoquées)' : ''}${unlock ? ' (débloqué)' : ''}`);
     res.json(pub(u));
   }));
 
@@ -124,6 +174,8 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     if (!u) return bad(res, 'Compte introuvable', 404);
     if (u.role === 'superadmin') return bad(res, 'Le compte super admin ne peut pas être supprimé', 409);
     await u.deleteOne();
+    kick(u.id);
+    audit(req, 'compte supprimé', u.email);
     res.json({ ok: true });
   }));
 
@@ -137,6 +189,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     const d = pickDish(req.body);
     if (!d.name || !(d.price >= 0) || !d.category) return bad(res, 'Nom, prix et catégorie requis');
     const dish = await Dish.create(d);
+    audit(req, 'plat créé', dish.name);
     emit('menu:updated', dish, 'all');
     res.status(201).json(dish);
   }));
@@ -145,6 +198,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     if (!validId(req.params.id)) return bad(res, 'Plat introuvable', 404);
     const dish = await Dish.findByIdAndUpdate(req.params.id, pickDish(req.body, true), { returnDocument: 'after', runValidators: true });
     if (!dish) return bad(res, 'Plat introuvable', 404);
+    audit(req, 'plat modifié', `${dish.name} (${dish.price} FCFA)`);
     emit('menu:updated', dish, 'all');
     res.json(dish);
   }));
@@ -153,6 +207,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     if (!validId(req.params.id)) return bad(res, 'Plat introuvable', 404);
     const dish = await Dish.findByIdAndUpdate(req.params.id, { available: !!req.body.available }, { returnDocument: 'after' });
     if (!dish) return bad(res, 'Plat introuvable', 404);
+    audit(req, dish.available ? 'plat remis en vente' : 'plat épuisé', dish.name);
     emit('menu:updated', dish, 'all');
     res.json(dish);
   }));
@@ -161,6 +216,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     if (!validId(req.params.id)) return bad(res, 'Plat introuvable', 404);
     const dish = await Dish.findByIdAndDelete(req.params.id);
     if (!dish) return bad(res, 'Plat introuvable', 404);
+    audit(req, 'plat supprimé', dish.name);
     emit('menu:updated', { _id: dish.id, deleted: true }, 'all');
     res.json({ ok: true });
   }));
@@ -249,6 +305,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     o.status = status;
     o.set(`times.${status}`, new Date());
     await o.save();
+    audit(req, 'commande ' + status, `n°${o.number} table ${o.table}`);
     emit('order:updated', o);
     emit('order:updated', clean(o), `order:${o.id}`);
     res.json(o);
@@ -264,7 +321,9 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     const h = req.headers.authorization || '';
     let by = 'client';
     if (h.startsWith('Bearer ')) {
-      try { const p = jwt.verify(h.slice(7), SECRET); by = p.name || p.role; } catch { return bad(res, 'Session expirée', 401); }
+      const p = await verifyToken(h.slice(7));
+      if (!p) return bad(res, 'Session expirée', 401);
+      by = p.name || p.role;
     } else {
       if (String(req.body?.phone || '').trim() !== o.phone) return bad(res, 'Téléphone incorrect', 403);
       if (o.status !== 'new') return bad(res, 'La cuisine a déjà commencé : demandez à un serveur', 409);
@@ -274,6 +333,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     o.cancelReason = String(req.body?.reason || (by === 'client' ? 'Annulée par le client' : '')).slice(0, 120);
     o.set('times.cancelled', new Date());
     await o.save();
+    if (by !== 'client') audit({ ...req, user: { name: by, role: 'personnel' } }, 'commande annulée', `n°${o.number} table ${o.table} : ${o.cancelReason}`);
     emit('order:updated', o);
     emit('order:updated', clean(o), `order:${o.id}`);
     res.json(h.startsWith('Bearer ') ? o : clean(o));
@@ -326,6 +386,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
   }));
   app.post('/api/tables/codes/rotate', manager, wrap(async (req, res) => {
     await Counter.findOneAndUpdate({ _id: 'codeEpoch' }, { $inc: { seq: 1 } }, { upsert: true });
+    audit(req, 'codes de table renouvelés');
     const e = await epoch();
     res.json({ required: requireTableCode(), codes: Array.from({ length: TABLE_COUNT }, (_, i) => ({ table: i + 1, code: tableCode(i + 1, e) })) });
   }));
@@ -350,6 +411,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     if (orders.some(o => o.status !== 'served' && req.body?.force !== true)) return bad(res, 'Des plats ne sont pas encore servis. Confirmez pour encaisser quand même.', 409);
     const now = new Date();
     await Order.updateMany({ _id: { $in: orders.map(o => o._id) } }, { $set: { paid: true, payMethod: method, paidAt: now } });
+    audit(req, 'encaissement', `table ${n} : ${orders.reduce((s, o) => s + o.total, 0)} FCFA (${method})`);
     emit('order:updated', { table: n, paid: true });
     res.json({ table: n, total: orders.reduce((s, o) => s + o.total, 0), method, orders: orders.length });
   }));

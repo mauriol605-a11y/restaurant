@@ -6,7 +6,11 @@ const userSchema = new Schema({
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   passwordHash: { type: String, required: true },
   role: { type: String, enum: ['cuisine', 'salle', 'gerant', 'superadmin'], required: true },
-  active: { type: Boolean, default: true }
+  active: { type: Boolean, default: true },
+  tokenVersion: { type: Number, default: 0 },
+  failedLogins: { type: Number, default: 0 },
+  lockedUntil: Date,
+  lastLoginAt: Date
 }, { timestamps: true });
 
 const dishSchema = new Schema({
@@ -62,12 +66,19 @@ const callSchema = new Schema({
   resolved: { type: Boolean, default: false }
 }, { timestamps: true });
 
+// Journal des actions du personnel (conservé 180 jours).
+const auditSchema = new Schema({
+  at: { type: Date, default: Date.now, expires: 180 * 86400 },
+  actor: String, role: String, action: { type: String, required: true }, detail: { type: String, default: '' }, ip: String
+});
+
 const counterSchema = new Schema({ _id: String, seq: { type: Number, default: 0 } });
 
 export const User = model('User', userSchema);
 export const Dish = model('Dish', dishSchema);
 export const Order = model('Order', orderSchema);
 export const Call = model('Call', callSchema);
+export const Audit = model('Audit', auditSchema);
 export const Counter = model('Counter', counterSchema);
 
 export async function nextOrderNumber() {

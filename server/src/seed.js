@@ -51,7 +51,8 @@ export async function seed({ log = console.log } = {}) {
   if (!(await User.findOne({ role: 'superadmin' }))) {
     const password = process.env.SUPERADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url');
     await User.create({ name: 'Super admin', email, role: 'superadmin', passwordHash: await bcrypt.hash(password, 10) });
-    log(`SUPER ADMIN CRÉÉ : ${email} / mot de passe : ${password}  (notez-le : il n'est affiché qu'une fois)`);
+    // Un mot de passe fourni par l'environnement n'est jamais écrit dans les journaux.
+    log(process.env.SUPERADMIN_PASSWORD ? `SUPER ADMIN CRÉÉ : ${email} (mot de passe fourni par SUPERADMIN_PASSWORD, à changer après la première connexion)` : `SUPER ADMIN CRÉÉ : ${email} / mot de passe : ${password}  (notez-le : il n'est affiché qu'une fois)`);
   }
 }
 
@@ -62,7 +63,7 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
   if (process.argv.includes('--reset-superadmin')) {
     const password = process.env.SUPERADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url');
     const u = await User.findOne({ role: 'superadmin' });
-    u.passwordHash = await bcrypt.hash(password, 10); u.active = true; await u.save();
+    u.passwordHash = await bcrypt.hash(password, 11); u.active = true; u.lockedUntil = undefined; u.failedLogins = 0; u.tokenVersion = (u.tokenVersion || 0) + 1; await u.save();
     console.log(`SUPER ADMIN : ${u.email} / nouveau mot de passe : ${password}`);
   }
   await disconnectDb();

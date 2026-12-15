@@ -10,7 +10,7 @@ import { seed } from '../src/seed.js';
 import { Dish } from '../src/models.js';
 
 let mongo, server, base, io, rootToken, staffToken, gerantToken, cuisineToken, dishes;
-const PW = 'motdepasse-test';
+const PW = 'phrase-secrete-test';
 let codes = {};
 const api = async (method, path, body, token) => {
   if (method === 'POST' && (path === '/api/orders' || path === '/api/calls') && body && !('code' in body)) body = { ...body, code: codes[Number(body.table)] };
@@ -68,9 +68,9 @@ test('désactiver un compte bloque la connexion, le réactiver la rétablit, cha
   assert.ok(await login('temp@test.bj'));
   await api('PATCH', `/api/users/${u.id}`, { active: false }, rootToken);
   assert.equal((await api('POST', '/api/auth/login', { email: 'temp@test.bj', password: PW })).status, 403);
-  await api('PATCH', `/api/users/${u.id}`, { active: true, password: 'nouveau-mdp-123' }, rootToken);
+  await api('PATCH', `/api/users/${u.id}`, { active: true, password: 'nouveau-mdp-1234' }, rootToken);
   assert.equal(await login('temp@test.bj'), undefined);
-  assert.ok(await login('temp@test.bj', 'nouveau-mdp-123'));
+  assert.ok(await login('temp@test.bj', 'nouveau-mdp-1234'));
   assert.equal((await api('DELETE', `/api/users/${u.id}`, null, rootToken)).status, 200);
   const root = (await api('GET', '/api/users', null, rootToken)).data.find(x => x.role === 'superadmin');
   assert.equal((await api('DELETE', `/api/users/${root.id}`, null, rootToken)).status, 409);
@@ -250,4 +250,45 @@ test('limiteur de débit, purge des téléphones et secret de production', async
   const r = spawnSync(process.execPath, ['-e', "import('./src/config.js').then(m=>m.jwtSecret())"], { env: { ...process.env, NODE_ENV: 'production', JWT_SECRET: '' }, cwd: new URL('..', import.meta.url) });
   assert.notEqual(r.status, 0);
   assert.match(String(r.stderr), /JWT_SECRET/);
+});
+
+test('verrouillage après 5 échecs, déblocage par le super admin', async () => {
+  const u = (await api('POST', '/api/users', { name: 'Lock', email: 'lock@test.bj', role: 'salle', password: PW }, rootToken)).data;
+  for (let i = 0; i < 5; i++) assert.equal((await api('POST', '/api/auth/login', { email: 'lock@test.bj', password: 'faux-mot-de-passe' })).status, 401);
+  assert.equal((await api('POST', '/api/auth/login', { email: 'lock@test.bj', password: PW })).status, 423, 'même le bon mot de passe est refusé');
+  assert.equal((await api('GET', '/api/users', null, rootToken)).data.find(x => x.id === u.id).locked, true);
+  await api('PATCH', `/api/users/${u.id}`, { unlock: true }, rootToken);
+  assert.ok(await login('lock@test.bj'));
+  await api('DELETE', `/api/users/${u.id}`, null, rootToken);
+});
+
+test('un compte désactivé ou dont le mot de passe change perd sa session immédiatement', async () => {
+  const u = (await api('POST', '/api/users', { name: 'Rev', email: 'rev@test.bj', role: 'cuisine', password: PW }, rootToken)).data;
+  const t1 = await login('rev@test.bj'), t2 = await login('rev@test.bj');
+  assert.equal((await api('GET', '/api/orders', null, t1)).status, 200);
+  await api('PATCH', `/api/users/${u.id}`, { active: false }, rootToken);
+  assert.equal((await api('GET', '/api/orders', null, t1)).status, 401);
+  await api('PATCH', `/api/users/${u.id}`, { active: true }, rootToken);
+  assert.equal((await api('GET', '/api/orders', null, t2)).status, 401, 'le jeton d\'avant la révocation reste invalide');
+  const t3 = await login('rev@test.bj');
+  const ch = await api('PATCH', '/api/auth/password', { current: PW, password: 'tout-nouveau-secret-9' }, t3);
+  assert.equal(ch.status, 200);
+  assert.equal((await api('GET', '/api/orders', null, t3)).status, 401, 'ancien jeton révoqué');
+  assert.equal((await api('GET', '/api/orders', null, ch.data.token)).status, 200, 'le nouveau jeton fonctionne');
+  assert.equal((await api('PATCH', '/api/auth/password', { current: 'faux', password: 'encore-un-secret-10' }, ch.data.token)).status, 403);
+  await api('DELETE', `/api/users/${u.id}`, null, rootToken);
+});
+
+test('politique de mot de passe', async () => {
+  for (const pw of ['court', 'motdepasse', 'aaaaaaaaaaaa', '1234567890']) {
+    assert.equal((await api('POST', '/api/users', { name: 'X', email: 'weak@test.bj', role: 'salle', password: pw }, rootToken)).status, 400, pw);
+  }
+});
+
+test('journal des actions : réservé au gérant, il garde les connexions et les changements', async () => {
+  assert.equal((await api('GET', '/api/audit', null, staffToken)).status, 403);
+  const log = (await api('GET', '/api/audit', null, gerantToken)).data;
+  const actions = log.map(l => l.action);
+  assert.ok(actions.includes('connexion') && actions.includes('connexion.échec') && actions.includes('compte créé'));
+  assert.ok(log.every(l => !JSON.stringify(l).includes(PW)), 'jamais de mot de passe dans le journal');
 });

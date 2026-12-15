@@ -25,6 +25,16 @@
 - Limites de débit sur la connexion, les commandes, les appels et les annulations.
 - Téléphones des clients jamais renvoyés au public, effacés après `RETENTION_DAYS` jours.
 - En-têtes de sécurité (CSP, HSTS), corps de requête limités.
+- Comptes du personnel : verrouillage 15 min après 5 échecs (déblocage par le super admin), mot de passe de 10 caractères minimum, changement de mot de passe par chacun (« Mon mot de passe »).
+- Sessions révocables : désactiver un compte, changer son mot de passe ou son rôle coupe aussitôt ses connexions, y compris les écrans en direct.
+- Journal des actions (connexions, échecs, annulations, encaissements, carte, comptes), conservé 180 jours, jamais de mot de passe dedans.
+- Dépendances vérifiées avec `npm audit` : aucune faille connue au moment de la livraison. Relancez `npm audit` avant chaque mise à jour.
+
+## Sécurité — limites connues
+- Les limites de débit sont en mémoire : valables pour un seul serveur.
+- La session du personnel est conservée dans le navigateur (12 h). Pour des postes partagés, utilisez « Quitter » en fin de service.
+- Pas de double authentification.
+- Le code de table reste lisible sur la table : renouvelez-le (page « QR codes ») en cas d'abus.
 
 ## Avant l'ouverture : check-list
 - [ ] HTTPS actif, adresse publique dans les QR

@@ -46,7 +46,7 @@ export default function Accounts() {
           </div>
           <div className="row wrap" style={{ alignItems: 'flex-end' }}>
             <label className="col" style={{ gap: 6, flex: '1 1 200px' }}><span className="lbl">Poste</span><select className="in" value={form.role} onChange={set('role')}><option value="cuisine">Cuisine</option><option value="salle">Salle (serveur)</option><option value="gerant">Gérant</option></select></label>
-            <label className="col" style={{ gap: 6, flex: '1 1 260px' }}><span className="lbl">Mot de passe (8 caractères minimum)</span><div className="row"><input className="in" value={form.password} onChange={set('password')} minLength={8} required style={{ fontFamily: 'monospace' }} /><button type="button" className="btn sm soft" onClick={() => setForm({ ...form, password: genPassword() })}>Générer</button></div></label>
+            <label className="col" style={{ gap: 6, flex: '1 1 260px' }}><span className="lbl">Mot de passe (10 caractères minimum)</span><div className="row"><input className="in" value={form.password} onChange={set('password')} minLength={8} required style={{ fontFamily: 'monospace' }} /><button type="button" className="btn sm soft" onClick={() => setForm({ ...form, password: genPassword() })}>Générer</button></div></label>
           </div>
           <button className="btn red" disabled={busy}>{busy ? 'Création…' : 'Créer le compte'}</button>
         </form>)}
@@ -57,6 +57,7 @@ export default function Accounts() {
             <div className="grow" style={{ minWidth: 160 }}><b>{u.name}</b><div className="mute" style={{ fontSize: 13.5, overflowWrap: 'anywhere' }}>{u.email}</div></div>
             <span className="pill">{ROLE_LABEL[u.role]}</span>
             {u.role !== 'superadmin' && <>
+              {u.locked && <button className="btn sm red auto" onClick={() => patch(u, { unlock: true })}>Verrouillé · Débloquer</button>}
               <span style={{ fontSize: 13, fontWeight: 700, color: u.active ? 'var(--green)' : 'var(--mute)' }}>{u.active ? 'Actif' : 'Désactivé'}</span>
               <button className={'sw' + (u.active ? ' on' : '')} role="switch" aria-checked={u.active} aria-label={`Compte de ${u.name} actif`} onClick={() => patch(u, { active: !u.active })} />
               <button className="btn sm soft" onClick={() => reset(u)}>Nouveau mot de passe</button>
@@ -68,3 +69,4 @@ export default function Accounts() {
     </AdminLayout>
   );
 }
+

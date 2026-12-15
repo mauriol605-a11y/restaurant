@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { getStaff, setStaff } from '../api.js';
 import { Logo } from '../components.jsx';
 import { ROLE_LABEL } from '../roles.js';
+import PasswordButton from './PasswordButton.jsx';
 
 // Cadre clair du gérant et du super admin : menu à gauche (ou en haut sur mobile).
 export default function AdminLayout({ active, image = 'cuisine', title, subtitle, action, children }) {
@@ -16,6 +17,7 @@ export default function AdminLayout({ active, image = 'cuisine', title, subtitle
     ['salle', '/staff/salle', 'Salle'],
     ['carte', '/staff/gerant/carte', 'La carte'],
     ['rapports', '/staff/gerant/rapports', 'Rapports'],
+    ['journal', '/staff/gerant/journal', 'Journal des actions'],
     ['qr', '/staff/gerant/qr', 'QR codes des tables']
   ];
   const out = () => { setStaff(null); nav('/staff'); };
@@ -24,6 +26,7 @@ export default function AdminLayout({ active, image = 'cuisine', title, subtitle
       <aside className="side"><img className="bg" src="/img/cuisine.jpg" alt="" /><div className="sh" />
         <div style={{ padding: '0 6px 18px', flex: 'none' }} className="row"><Logo color="#fff" /></div>
         <nav className="nvs" aria-label="Navigation">{items.map(([k, to, l]) => <Link key={k} to={to} className={'nv' + (active === k ? ' on' : '')}>{l}</Link>)}</nav>
+        <PasswordButton className="nv" label="Mon mot de passe" />
         <button className="nv" onClick={out} style={{ flex: 'none' }}>Se déconnecter</button>
         <div className="hide-m" style={{ marginTop: 'auto', borderRadius: 22, overflow: 'hidden', height: 170, position: 'relative' }}>
           <img src="/img/hote.jpg" alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', objectPosition: '50% 25%' }} />
