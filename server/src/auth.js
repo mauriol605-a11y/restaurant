@@ -1,20 +1,20 @@
 import jwt from 'jsonwebtoken';
 import { User } from './models.js';
-import { jwtSecret } from './config.js';
+import { jwtSecret, BRAND_NAME } from './config.js';
 
 // Un jeton n'est valable que si le compte existe, est actif et n'a pas été « révoqué »
 // (changement de mot de passe, désactivation, rôle modifié → tokenVersion augmente).
 export async function verifyToken(token) {
   try {
     const p = jwt.verify(token, jwtSecret());
-    const u = await User.findById(p.id).select('role active tokenVersion name');
+    const u = await User.findById(p.id).select('role active tokenVersion name totpEnabled');
     if (!u || u.active === false || (u.tokenVersion || 0) !== (p.tv || 0)) return null;
-    return { id: u.id, role: u.role, name: u.name };
+    return { id: u.id, role: u.role, name: u.name, totp: !!u.totpEnabled };
   } catch { return null; }
 }
 export const signToken = (u) => jwt.sign({ id: u.id, tv: u.tokenVersion || 0 }, jwtSecret(), { expiresIn: '12h' });
 
-const COMMON = new Set(['motdepasse', 'password', '1234567890', '0123456789', 'azertyuiop', 'qwertyuiop', 'cigusta123', 'abcdefghij', 'administrateur', 'superadmin1', 'tablo12345']);
+const COMMON = new Set(['motdepasse', 'password', '1234567890', '0123456789', 'azertyuiop', 'qwertyuiop', 'casademo123', 'abcdefghij', 'administrateur', 'superadmin1', 'tablo12345']);
 // Politique : 10 caractères minimum, ni trop courant, ni l'e-mail, ni un seul caractère répété.
 export function passwordProblem(pw, email = '') {
   const s = String(pw ?? '');
@@ -54,4 +54,4 @@ export function checkTotp(secret, code, now = Date.now()) {
   for (const d of [0, -1, 1]) if (totpAt(secret, s + d) === c) return s + d;
   return null;
 }
-export const otpauthUrl = (secret, account) => `otpauth://totp/${encodeURIComponent('Ci Gusta')}:${encodeURIComponent(account)}?secret=${secret}&issuer=${encodeURIComponent('Ci Gusta')}&digits=6&period=30`;
+export const otpauthUrl = (secret, account) => `otpauth://totp/${encodeURIComponent(BRAND_NAME)}:${encodeURIComponent(account)}?secret=${secret}&issuer=${encodeURIComponent(BRAND_NAME)}&digits=6&period=30`;

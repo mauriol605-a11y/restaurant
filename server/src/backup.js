@@ -42,7 +42,7 @@ export async function backupToFile(dir, now = new Date()) {
   const data = await exportDb();
   const payload = zlib.gzipSync(Buffer.from(EJSON.stringify({ version: 1, createdAt: now.toISOString(), collections: data }, { relaxed: false })));
   const { buf, ext } = seal(payload);
-  const file = path.join(dir, `cigusta-${dayStamp(now)}${ext}`);
+  const file = path.join(dir, `sauvegarde-${dayStamp(now)}${ext}`);
   fs.writeFileSync(file, buf, { mode: 0o600 });
   return { file, counts: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v.length])) };
 }
@@ -77,7 +77,7 @@ export async function verifyBackup(file) {
 }
 
 export function pruneBackups(dir, keep = 30) {
-  const files = fs.readdirSync(dir).filter(f => /^cigusta-\d{4}-\d{2}-\d{2}\.json\.gz(\.enc)?$/.test(f)).sort();
+  const files = fs.readdirSync(dir).filter(f => /^sauvegarde-\d{4}-\d{2}-\d{2}\.json\.gz(\.enc)?$/.test(f)).sort();
   for (const f of files.slice(0, Math.max(0, files.length - keep))) fs.unlinkSync(path.join(dir, f));
 }
 
@@ -85,10 +85,12 @@ export function pruneBackups(dir, keep = 30) {
 export function scheduleBackups(dir, { log = console.log, keep = 30 } = {}) {
   const run = async () => {
     try {
-      if (fs.existsSync(dir) && fs.readdirSync(dir).some(f => f.startsWith(`cigusta-${dayStamp()}`))) return;
+      if (fs.existsSync(dir) && fs.readdirSync(dir).some(f => f.startsWith(`sauvegarde-${dayStamp()}`))) return;
       const r = await backupToFile(dir);
       const v = await verifyBackup(r.file);
       pruneBackups(dir, keep);
+      // Copie hors du serveur : dossier d'un disque externe, d'un stockage réseau ou d'un dossier synchronisé (BACKUP_COPY_DIR).
+      if (process.env.BACKUP_COPY_DIR && v.ok) { fs.mkdirSync(process.env.BACKUP_COPY_DIR, { recursive: true }); fs.copyFileSync(r.file, path.join(process.env.BACKUP_COPY_DIR, path.basename(r.file))); pruneBackups(process.env.BACKUP_COPY_DIR, keep); log('Copie de sauvegarde déposée dans ' + process.env.BACKUP_COPY_DIR); }
       log(v.ok ? `Sauvegarde vérifiée : ${r.file}` : `ATTENTION sauvegarde incomplète : ${v.problems.join(', ')}`);
       if (!v.ok) throw new Error('sauvegarde incomplète : ' + v.problems.join(', '));
     } catch (e) { log('Échec de sauvegarde : ' + e.message); if (scheduleBackups.onError) scheduleBackups.onError(e); }

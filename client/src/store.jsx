@@ -20,7 +20,7 @@ export function Provider({ children }) {
     const i = c.findIndex(l => l.dishId === dish._id && l.note === note && (l.options || []).map(o => o.name + ':' + o.label).join('|') === key);
     if (i >= 0) return c.map((l, j) => j === i ? { ...l, qty: l.qty + (extra.qty || 1) } : l);
     const unit = dish.price + options.reduce((t, o) => t + (o.extra || 0), 0);
-    return [...c, { dishId: dish._id, name: dish.name, price: unit, photo: dish.photo, note, options, qty: extra.qty || 1 }];
+    return [...c, { dishId: dish._id, name: dish.name, nameEn: dish.nameEn, price: unit, photo: dish.photo, note, options, qty: extra.qty || 1 }];
   });
   const dec = (dishId) => setCart(c => {
     const i = c.findLastIndex(l => l.dishId === dishId);

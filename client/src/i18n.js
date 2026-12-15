@@ -21,3 +21,7 @@ export function t(fr, vars) {
   return s;
 }
 export const locale = () => (lang === 'en' ? 'en-GB' : 'fr-FR');
+
+// Nom / description d'un plat (ou d'une ligne de commande) dans la langue choisie ; retombe sur le français.
+export const dn = (x) => (lang === 'en' && x?.nameEn) || x?.name || '';
+export const dd = (x) => (lang === 'en' && x?.descriptionEn) || x?.description || '';

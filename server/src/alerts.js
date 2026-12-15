@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { BRAND_NAME } from './config.js';
 import { ErrorLog } from './models.js';
 
 // Alerte envoyée à un webhook (Slack, Discord, Mattermost… : le message est fourni sous « text » et « content »).
@@ -12,7 +13,7 @@ export async function notify(text) {
   last.set(text, now);
   if (last.size > 200) last.clear();
   try {
-    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: `[Ci Gusta] ${text}`, content: `[Ci Gusta] ${text}` }), signal: AbortSignal.timeout(5000) });
+    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: `[${BRAND_NAME}] ${text}`, content: `[${BRAND_NAME}] ${text}` }), signal: AbortSignal.timeout(5000) });
     return r.ok;
   } catch { return false; }
 }

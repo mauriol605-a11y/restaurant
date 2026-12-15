@@ -4,8 +4,9 @@ import QRCode from 'qrcode';
 import { api, getStaff, setStaff } from '../api.js';
 
 // « Mon compte » : mot de passe et double authentification. Disponible pour tous les postes.
-export default function PasswordButton({ className = 'ws-quit', label = 'Mon compte' }) {
-  const [open, setOpen] = useState(false);
+export default function PasswordButton({ className = 'ws-quit', label = 'Mon compte', defaultOpen = false, open: openProp, onClose, hideTrigger = false }) {
+  const [openState, setOpen] = useState(defaultOpen);
+  const open = openProp ?? openState;
   const [f, setF] = useState({ current: '', password: '', again: '' });
   const [msg, setMsg] = useState({ err: '', ok: '' });
   const [totp, setTotp] = useState(!!getStaff()?.user?.totp);
@@ -13,9 +14,9 @@ export default function PasswordButton({ className = 'ws-quit', label = 'Mon com
   const [code, setCode] = useState('');
   const [offPw, setOffPw] = useState('');
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
-  const close = () => { setOpen(false); setF({ current: '', password: '', again: '' }); setMsg({ err: '', ok: '' }); setSetup(null); setCode(''); setOffPw(''); };
+  const close = () => { setOpen(false); onClose?.(); setF({ current: '', password: '', again: '' }); setMsg({ err: '', ok: '' }); setSetup(null); setCode(''); setOffPw(''); };
   const fail = (e) => setMsg({ err: e.message, ok: '' });
-  const keepTotp = (v) => { setTotp(v); const s = getStaff(); if (s) setStaff({ ...s, user: { ...s.user, totp: v } }); };
+  const keepTotp = (v) => { setTotp(v); const s = getStaff(); if (s) setStaff({ ...s, user: { ...s.user, totp: v, need2fa: v ? false : s.user.need2fa } }); if (v && defaultOpen) setTimeout(() => window.location.reload(), 1200); };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -37,7 +38,7 @@ export default function PasswordButton({ className = 'ws-quit', label = 'Mon com
   };
 
   return (<>
-    <button className={className} onClick={() => setOpen(true)}>{label}</button>
+    {!hideTrigger && <button className={className} onClick={() => setOpen(true)}>{label}</button>}
     {open && createPortal(<div className="modal" onClick={close}><div className="box pw-box" role="dialog" aria-label="Mon compte" onClick={e => e.stopPropagation()} style={{ maxHeight: '90vh', overflow: 'auto' }}>
       <h2 className="h" style={{ margin: 0, fontSize: 24 }}>Mon compte</h2>
       <form className="col" style={{ gap: 12 }} onSubmit={submit}>

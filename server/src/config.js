@@ -14,6 +14,7 @@ export function jwtSecret() {
 
 export const requireTableCode = () => process.env.REQUIRE_TABLE_CODE !== 'false';
 // Une commande d'un client que le restaurant ne connaît pas encore à cette table attend la validation d'un serveur.
+export const require2fa = () => process.env.REQUIRE_2FA === 'true';
 export const requireConfirmation = () => process.env.REQUIRE_CONFIRMATION !== 'false';
 export const retentionDays = () => Number(process.env.RETENTION_DAYS || 30);
 export const corsOrigins = () => (process.env.CORS_ORIGIN || '').split(',').map(s => s.trim()).filter(Boolean);
@@ -66,3 +67,6 @@ export function limiter({ name = 'rl', windowMs, max, message = 'Trop de tentati
   mw.blocked = async (req) => (await peek(`${name}:${key(req)}`, windowMs)) > max;
   return mw;
 }
+
+// Nom du restaurant (alertes, application d'authentification). Modifiable : BRAND_NAME dans .env.
+export const BRAND_NAME = process.env.BRAND_NAME || 'Casa Demo';

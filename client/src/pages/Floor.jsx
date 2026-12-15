@@ -3,6 +3,7 @@ import { api, fcfa } from '../api.js';
 import { useLive } from '../useLive.js';
 import { StaffShell, mins } from './Staff.jsx';
 import { Icon } from '../components.jsx';
+import { beep } from '../alerts.js';
 
 const LBL = { libre: 'Libre', confirm: 'À confirmer', prep: 'En cuisine', servir: 'À servir', appel: 'Appel', mange: 'Repas' };
 
@@ -13,6 +14,9 @@ export default function Floor() {
   const [sel, setSel] = useState(null);
   const [err, setErr] = useState('');
   const [bill, setBill] = useState(null);
+  const [sound, setSound] = useState(() => localStorage.getItem('salleSound') !== '0');
+  const soundRef = React.useRef(sound); soundRef.current = sound;
+  const toggleSound = () => { const v = !sound; setSound(v); localStorage.setItem('salleSound', v ? '1' : '0'); if (v) beep(2); };
   const load = useCallback(async () => {
     try {
       const [t, o, c] = await Promise.all([api('/floor', { auth: true }), api('/orders?status=pending,new,preparing,ready', { auth: true }), api('/calls', { auth: true })]);
@@ -20,7 +24,7 @@ export default function Floor() {
     } catch (e) { setErr(e.message); }
   }, []);
   useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
-  useLive({ staff: true }, { connect: load, 'order:new': load, 'order:pending': load, 'tables:updated': load, 'order:updated': load, 'call:new': load, 'call:updated': load });
+  useLive({ staff: true }, { connect: load, 'order:new': load, 'order:pending': () => { if (soundRef.current) beep(4); load(); }, 'tables:updated': load, 'order:updated': load, 'call:new': load, 'call:updated': load });
 
   const serve = async (o) => { try { await api(`/orders/${o._id}/status`, { method: 'PATCH', body: { status: 'served' }, auth: true }); load(); } catch (e) { setErr(e.message); } };
   const cancel = async (o) => {
@@ -47,16 +51,16 @@ export default function Floor() {
     ...calls.map(c => ({ k: 'c' + c._id, t: c.type === 'bill' ? `Table ${c.table} demande l'addition` : `Table ${c.table} appelle un serveur`, sub: c.customerName || '', ok: false, table: c.table }))];
 
   return (
-    <StaffShell title="Salle" subtitle="Le plan des tables en direct : servez les plats prêts et répondez aux appels." tabs={<span className={'ws-chip' + (calls.length ? ' hot' : '')}><Icon name="bell" size={16} /> {calls.length} appel{calls.length > 1 ? 's' : ''} · {ready.length} à servir</span>}>
+    <StaffShell title="Salle" subtitle="Le plan des tables en direct : servez les plats prêts et répondez aux appels." tabs={<div className="ws-tools"><button className={'sound-btn' + (sound ? ' on' : '')} onClick={toggleSound} aria-pressed={sound} title={sound ? 'Son activé' : 'Son coupé'}><Icon name={sound ? 'volume' : 'mute'} size={18} /><span>{sound ? 'Son activé' : 'Son coupé'}</span></button><span className={'ws-chip' + (calls.length ? ' hot' : '')}><Icon name="bell" size={16} />{calls.length} appel{calls.length > 1 ? 's' : ''} · {ready.length} à servir</span></div>}>
       {err && <div className="err" role="alert">{err}</div>}
       <div className="ws-stats"><div><span>Tables occupées</span><b>{tables.filter(t => t.state !== 'libre').length}<small> / {tables.length}</small></b></div><div><span>Appels en attente</span><b>{calls.length}</b></div><div><span>Plats à servir</span><b>{ready.length}</b></div><div><span>En cuisine</span><b>{orders.filter(o => o.status !== 'ready').length}</b></div></div>
       <div className="floor-wrap">
         <div className="floor">
-          <div className="row wrap" style={{ gap: 14, fontSize: 13, fontWeight: 600, marginBottom: 14 }}>
-            {Object.entries(LBL).map(([k, l]) => <span key={k} className="row" style={{ gap: 8 }}><i className={'s-' + k} style={{ width: 14, height: 14, borderRadius: 5, border: '2px solid #E6E0D4', background: k === 'libre' ? '#fff' : undefined, display: 'inline-block' }} />{l}</span>)}
-            <span className="mute" style={{ marginLeft: 'auto' }}>{tables.filter(t => t.state !== 'libre').length} / {tables.length} tables occupées</span>
+          <div className="legend">
+            {Object.entries(LBL).map(([k, l]) => <span key={k}><i className={'dot s-' + k} />{l}</span>)}
+            <span className="mute lg-count">{tables.filter(t => t.state !== 'libre').length} / {tables.length} occupées</span>
           </div>
-          <div className="zones"><div style={{ flex: 1, background: 'var(--ink)', color: '#fff' }}>BAR</div><div style={{ flex: 1, background: '#D9D3C7', color: '#4A453C' }}>PASSE CUISINE</div></div>
+          <div className="zones"><div>Bar</div><div>Passe cuisine</div></div>
           {[...new Set(tables.map(t => t.zone || 'Salle'))].map(z => <section key={z} aria-label={`Zone ${z}`}>
             {new Set(tables.map(t => t.zone)).size > 1 && <h2 className="zone-h">{z}</h2>}
             <div className="tgrid">
@@ -82,7 +86,7 @@ export default function Floor() {
                   <div className="row"><b className="grow">{o.customerName} · n° {o.number}</b><span className="pill">{{ pending: 'À confirmer', new: 'Reçue', preparing: 'En préparation', ready: 'Prête' }[o.status]}</span></div>
                   {o.items.map((l, i) => <div key={i} className="row" style={{ fontSize: 14.5, fontWeight: 600 }}><div className="tile" style={{ width: 40, height: 40, borderRadius: 10 }}><img src={l.photo} alt="" /></div><span className="grow">{l.qty} × {l.name}{l.options?.length > 0 && <small className="mute"> · {l.options.map(p => p.label).join(', ')}</small>}</span><span className="mute">{fcfa(l.price * l.qty)}</span></div>)}
                   {o.note && <div style={{ background: '#FFEFD8', color: 'var(--amber)', borderRadius: 12, padding: '10px 12px', fontSize: 13.5, fontWeight: 700 }}>{o.note}</div>}
-                  {o.status === 'pending' && <div className="paybox"><span style={{ fontSize: 13.5, fontWeight: 600 }}>Cette personne est-elle bien à la table {o.table} ?</span><div className="row" style={{ gap: 8 }}><button className="pay-btn" onClick={() => confirmOrder(o)}>Oui, confirmer</button><button className="pay-btn" style={{ background: 'var(--pink)' }} onClick={() => cancel(o)}>Non, refuser</button></div></div>}
+                  {o.status === 'pending' && <div className="paybox"><span style={{ fontSize: 13.5, fontWeight: 600 }}>Cette personne est-elle bien à la table {o.table} ? <b style={{ color: 'var(--red)' }}>Annulation automatique dans {Math.max(0, (o.pendingMinutes ?? 10) - Math.floor(mins(o.createdAt) / 60))} min.</b></span><div className="row" style={{ gap: 8 }}><button className="pay-btn go" onClick={() => confirmOrder(o)}>Oui, confirmer</button><button className="pay-btn" style={{ background: 'var(--pink)' }} onClick={() => cancel(o)}>Non, refuser</button></div></div>}
                   {o.status !== 'pending' && <button className="btn sm" disabled={o.status !== 'ready'} onClick={() => serve(o)} style={{ width: '100%' }}>{o.status === 'ready' ? 'Marquer servie' : 'En attente de la cuisine'}</button>}
                   <button className="link-danger" onClick={() => cancel(o)}>Annuler cette commande</button>
                 </div>))}

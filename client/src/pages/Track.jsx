@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { t, useLang } from '../i18n.js';
+import { t, useLang, dn } from '../i18n.js';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, fcfa } from '../api.js';
 import { useLive } from '../useLive.js';
@@ -27,7 +27,12 @@ export default function Track() {
   const { customer } = useStore();
   const [editing, setEditing] = useState(null); // lignes en cours de modification
   const [pushOn, setPushOn] = useState(false);
-  const startEdit = () => setEditing(o.items.map(l => ({ dishId: l.dish, name: l.name, qty: l.qty, options: l.options, note: l.note })));
+  const [menu, setMenu] = useState({});
+  const startEdit = () => {
+    setEditing(o.items.map(l => ({ dishId: l.dish, name: l.name, nameEn: l.nameEn, qty: l.qty, options: (l.options || []).map(p => ({ name: p.name, label: p.label })), note: l.note })));
+    api('/menu').then(m => setMenu(Object.fromEntries(m.map(d => [d._id, d.options || []])))).catch(() => {});
+  };
+  const setOpt = (i, name, label, required) => setEditing(a => a.map((l, j) => j !== i ? l : { ...l, options: [...l.options.filter(p => p.name !== name), ...(label ? [{ name, label }] : [])] }));
   const setQty = (i, d) => setEditing(a => a.map((l, j) => j === i ? { ...l, qty: Math.min(20, Math.max(1, l.qty + d)) } : l));
   const dropLine = (i) => setEditing(a => a.filter((_, j) => j !== i));
   const saveEdit = async () => {
@@ -67,17 +72,20 @@ export default function Track() {
       <div className="card steps" aria-live="polite">{STEPS.map((s, i) => <div key={s[0]} className={'step ' + (done(i) ? 'done' : i === idx ? 'now' : '')}><span className="dot">{done(i) ? '✓' : ''}</span><span className="grow">{t(s[1])}</span></div>)}</div>
       {editing ? <div className="card col" style={{ gap: 10 }}>
         <b>{t("Modifier ma commande")}</b>
-        {editing.map((l, i) => <div key={i} className="row"><span className="grow">{l.name}{l.options?.length > 0 && <span className="mute"> · {l.options.map(p => p.label).join(', ')}</span>}</span>
-          <button className="qbtn" onClick={() => setQty(i, -1)} aria-label={`Retirer un ${l.name}`} disabled={l.qty <= 1}>−</button><b aria-live="polite">{l.qty}</b><button className="qbtn" onClick={() => setQty(i, 1)} aria-label={`Ajouter un ${l.name}`}>+</button>
-          <button className="qbtn" onClick={() => dropLine(i)} aria-label={`Supprimer ${l.name}`} disabled={editing.length === 1}>×</button></div>)}
+        {editing.map((l, i) => <div key={i} className="col" style={{ gap: 6 }}><div className="row"><span className="grow">{dn(l)}</span>
+          <button className="qbtn" onClick={() => setQty(i, -1)} aria-label={`Retirer un ${dn(l)}`} disabled={l.qty <= 1}>−</button><b aria-live="polite">{l.qty}</b><button className="qbtn" onClick={() => setQty(i, 1)} aria-label={`Ajouter un ${dn(l)}`}>+</button>
+          <button className="qbtn" onClick={() => dropLine(i)} aria-label={`Supprimer ${dn(l)}`} disabled={editing.length === 1}>×</button></div>
+          {(menu[l.dishId] || []).map(g => <label key={g.name} className="row" style={{ gap: 8, fontSize: 13.5 }}><span className="mute" style={{ minWidth: 90 }}>{g.name}</span><select className="in" style={{ padding: '6px 8px' }} value={l.options.find(p => p.name === g.name)?.label || ''} onChange={e => setOpt(i, g.name, e.target.value)}>{!g.required && <option value="">{t('Aucun')}</option>}{g.required && !l.options.find(p => p.name === g.name) && <option value="" disabled>{t('Choisir')}</option>}{g.choices.map(c => <option key={c.label} value={c.label}>{c.label}{c.extra ? ` (+${c.extra})` : ''}</option>)}</select></label>)}
+        </div>)}
         {err && <div className="err" role="alert">{err}</div>}
         <div className="row"><button className="btn red" onClick={saveEdit}>{t("Enregistrer")}</button><button className="btn line" onClick={() => { setEditing(null); setErr(''); }}>{t("Annuler")}</button></div>
         <div className="mute" style={{ fontSize: 13 }}>{t("Pour ajouter un autre plat, utilisez « Ajouter des plats » : il rejoint votre table.")}</div>
       </div> : <div className="card col" style={{ gap: 8, fontSize: 14.5 }}>
-        {o.items.map((l, i) => <div key={i} className="row"><span className="grow">{l.qty} × {l.name}{l.options?.length > 0 && <span className="mute"> · {l.options.map(p => p.label).join(', ')}</span>}{l.note && <span className="mute"> · {l.note}</span>}</span><b>{fcfa(l.price * l.qty)}</b></div>)}
+        {o.items.map((l, i) => <div key={i} className="row"><span className="grow">{l.qty} × {dn(l)}{l.options?.length > 0 && <span className="mute"> · {l.options.map(p => p.label).join(', ')}</span>}{l.note && <span className="mute"> · {l.note}</span>}</span><b>{fcfa(l.price * l.qty)}</b></div>)}
         <div className="row" style={{ borderTop: '1px solid var(--line)', paddingTop: 8 }}><span className="grow mute">{t("Total")}</span><b className="h" style={{ fontSize: 22 }}>{fcfa(o.total)}</b></div>
       </div>}
       {err && !editing && <div className="err" role="alert">{err}</div>}
+      {o.status === 'pending' && <div className="card" role="status">{t('Un serveur va confirmer votre commande. Sans réponse en {n} minutes, elle sera annulée automatiquement.', { n: o.pendingMinutes || 10 })}</div>}
       {pushSupported() && ['pending', 'new', 'preparing'].includes(o.status) && (pushOn ? <div className="ok" role="status">{t('Vous serez prévenu(e) même si vous fermez la page.')}</div> : <button className="btn soft" onClick={wantPush}>{t("Me prévenir quand c'est prêt, même page fermée")}</button>)}
       {(o.status === 'served' || o.paid) && <Link to={`/recu/${o._id}?k=${k}`} className="btn soft">{t("Voir mon reçu")}</Link>}
       {sent && <div className="ok" role="status">{sent === 'bill' ? t('Addition demandée : un serveur arrive.') : t('Un serveur arrive à votre table.')}</div>}

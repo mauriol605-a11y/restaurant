@@ -16,6 +16,7 @@ import { Order } from './models.js';
 import { sameCode } from './config.js';
 import mongoose from 'mongoose';
 import { purgePersonalData } from './privacy.js';
+import { startRelay } from './realtime.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 4000);
@@ -28,6 +29,8 @@ let app;
 const httpServer = http.createServer((req, res) => app(req, res));
 const origins = corsOrigins();
 const io = new Server(httpServer, { cors: origins.length ? { origin: origins } : process.env.NODE_ENV === 'production' ? undefined : { origin: '*' } });
+let relay = null;
+if (process.env.REALTIME_SHARED === 'true') { relay = await startRelay(io, mongoose.connection.db); console.log('Temps réel partagé entre serveurs activé'); }
 io.on('connection', async (socket) => {
   socket.join('all');
   const { token, orderKeys } = socket.handshake.auth || {};
@@ -40,7 +43,7 @@ io.on('connection', async (socket) => {
   }
 });
 
-app = createApp({ io, publicUrl: process.env.PUBLIC_URL || 'http://localhost:5173' });
+app = createApp({ io, relay, publicUrl: process.env.PUBLIC_URL || 'http://localhost:5173' });
 
 // En production, le serveur sert aussi l'interface React compilée.
 const dist = path.join(here, '..', '..', 'client', 'dist');
@@ -48,6 +51,9 @@ if (fs.existsSync(dist)) {
   app.use(express.static(dist));
   app.get(/^\/(?!api|socket\.io).*/, (req, res) => res.sendFile(path.join(dist, 'index.html')));
 }
+
+// Commandes « à confirmer » non confirmées à temps : annulées automatiquement.
+setInterval(() => app.expirePending().catch(e => console.error('expiration', e.message)), 60000).unref();
 
 // Conservation limitée des données personnelles : les téléphones sont effacés après RETENTION_DAYS jours.
 const purge = () => purgePersonalData(retentionDays()).then(n => n && console.log(`${n} numéro(s) de téléphone effacé(s) (conservation ${retentionDays()} j)`)).catch(e => console.error('purge', e.message));

@@ -4,18 +4,18 @@ import bcrypt from 'bcryptjs';
 import QRCode from 'qrcode';
 import mongoose from 'mongoose';
 import helmet from 'helmet';
-import { User, Dish, Order, Call, Counter, Audit, Setting, Shift, nextOrderNumber, TABLE_COUNT } from './models.js';
+import { User, Dish, Order, Call, Counter, Audit, Setting, Shift, nextOrderNumber, localDay, TABLE_COUNT } from './models.js';
 import * as push from './push.js';
 import { recordError } from './alerts.js';
 import { ErrorLog } from './models.js';
 import { verifyToken, signToken, passwordProblem, cookieToken, sessionCookie, clearCookie, newTotpSecret, checkTotp, otpauthUrl } from './auth.js';
-import { jwtSecret, requireConfirmation, requireTableCode, tableCode, sameCode, limiter, corsOrigins, PROD } from './config.js';
+import { jwtSecret, requireConfirmation, require2fa, requireTableCode, tableCode, sameCode, limiter, corsOrigins, PROD } from './config.js';
 
 jwtSecret(); // refuse de démarrer en production sans secret solide
 const DUMMY_HASH = bcrypt.hashSync('mot-de-passe-factice', 11);
 const ROLE_ORDER = { cuisine: 1, salle: 1, gerant: 2 };
 
-export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
+export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {}) {
   const app = express();
   if (process.env.TRUST_PROXY) app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : process.env.TRUST_PROXY);
   app.disable('x-powered-by');
@@ -58,10 +58,12 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
   };
   const tableExists = async (n) => Number.isInteger(n) && (await tableList()).some(t => t.number === n);
   const codeList = async (e) => (await tableList()).map(t => ({ table: t.number, label: t.label, zone: t.zone, code: tableCode(t.number, e) }));
+  const pendingMinutes = () => Number(process.env.PENDING_MINUTES || 10);
   // Les numéros de téléphone ne sortent jamais vers le public.
-  const clean = (o) => { const j = o.toObject ? o.toObject() : { ...o }; delete j.phone; delete j.accessKey; delete j.confirmedBy; delete j.readyBy; delete j.servedBy; delete j.paidBy; return j; };
+  const clean = (o) => { const j = o.toObject ? o.toObject() : { ...o }; if (j.status === 'pending') j.pendingMinutes = pendingMinutes();
+  delete j.phone; delete j.accessKey; delete j.confirmedBy; delete j.readyBy; delete j.servedBy; delete j.paidBy; return j; };
   const keyOk = (o, k) => !!o && typeof k === 'string' && sameCode(k, o.accessKey);
-  const emit = (event, payload, room = 'staff') => io && io.to(room).emit(event, payload);
+  const emit = (event, payload, room = 'staff') => { io && io.to(room).emit(event, payload); relay?.publish(room, event, payload); };
 
   const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
   const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
@@ -80,6 +82,8 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     const p = await verifyToken(token).catch(() => null);
     if (!p) return bad(res, 'Session expirée', 401);
     req.user = p;
+    // Politique : gérant et super admin doivent activer la double authentification (REQUIRE_2FA=true).
+    if (require2fa() && ['gerant', 'superadmin'].includes(p.role) && !p.totp && !req.originalUrl.startsWith('/api/auth/')) return res.status(403).json({ error: 'Activez la double authentification pour continuer.', need2fa: true });
     const top = p.role === 'superadmin';
     if (minRole && !top && p.role !== 'gerant' && !(minRole === 'staff' && ROLE_ORDER[p.role]) && p.role !== minRole) return bad(res, 'Accès refusé', 403);
     if (minRole === 'superadmin' && !top) return bad(res, 'Accès refusé', 403);
@@ -146,11 +150,11 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     const token = signToken(u);
     res.setHeader('Set-Cookie', sessionCookie(token, PROD));
     // Le navigateur n'a jamais accès au jeton (cookie HttpOnly). Les outils/scripts peuvent le demander explicitement.
-    res.json({ user: { id: u.id, name: u.name, role: u.role, email: u.email, totp: !!u.totpEnabled }, ...(req.body.returnToken === true ? { token } : {}) });
+    res.json({ user: { id: u.id, name: u.name, role: u.role, email: u.email, totp: !!u.totpEnabled, need2fa: require2fa() && ['gerant', 'superadmin'].includes(u.role) && !u.totpEnabled }, ...(req.body.returnToken === true ? { token } : {}) });
   }));
 
   app.post('/api/auth/logout', (req, res) => { res.setHeader('Set-Cookie', clearCookie(PROD)); res.json({ ok: true }); });
-  app.get('/api/auth/me', staff, wrap(async (req, res) => { const u = await User.findById(req.user.id); res.json({ id: u.id, name: u.name, role: u.role, email: u.email, totp: !!u.totpEnabled }); }));
+  app.get('/api/auth/me', staff, wrap(async (req, res) => { const u = await User.findById(req.user.id); res.json({ id: u.id, name: u.name, role: u.role, email: u.email, totp: !!u.totpEnabled, need2fa: require2fa() && ['gerant', 'superadmin'].includes(u.role) && !u.totpEnabled }); }));
 
   // Double authentification : activation par l'utilisateur (QR à scanner avec une application d'authentification).
   app.post('/api/auth/2fa/setup', staff, wrap(async (req, res) => {
@@ -251,9 +255,13 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
   }));
 
   // ---------- Carte ----------
+  // Le stock exact n'est visible que du personnel ; le public voit seulement « bientôt épuisé » (low).
+  const pubDish = (d) => { const j = d.toObject ? d.toObject() : { ...d }; j.low = j.stock != null && j.stock <= Number(process.env.LOW_STOCK || 5); delete j.stock; delete j.soldOutAuto; return j; };
+  const hasSession = async (req) => { const h = req.headers.authorization || ''; const tok = h.startsWith('Bearer ') ? h.slice(7) : cookieToken(req.headers.cookie); return !!(tok && await verifyToken(tok).catch(() => null)); };
   app.get('/api/menu', wrap(async (req, res) => {
     const dishes = await Dish.find().sort({ category: 1, createdAt: 1 });
-    res.json(dishes);
+    const full = await hasSession(req);
+    res.json(dishes.map(d => (full ? d : pubDish(d))));
   }));
 
   app.post('/api/dishes', manager, wrap(async (req, res) => {
@@ -261,7 +269,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     if (!d.name || !(d.price >= 0) || !d.category) return bad(res, 'Nom, prix et catégorie requis');
     const dish = await Dish.create(d);
     audit(req, 'plat créé', dish.name);
-    emit('menu:updated', dish, 'all');
+    emit('menu:updated', pubDish(dish), 'all');
     res.status(201).json(dish);
   }));
 
@@ -277,7 +285,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     const dish = await Dish.findByIdAndUpdate(req.params.id, upd, { returnDocument: 'after', runValidators: true });
     if (!dish) return bad(res, 'Plat introuvable', 404);
     audit(req, 'plat modifié', `${dish.name} (${dish.price} FCFA)`);
-    emit('menu:updated', dish, 'all');
+    emit('menu:updated', pubDish(dish), 'all');
     res.json(dish);
   }));
 
@@ -286,7 +294,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     const dish = await Dish.findByIdAndUpdate(req.params.id, { available: !!req.body.available, soldOutAuto: false }, { returnDocument: 'after' });
     if (!dish) return bad(res, 'Plat introuvable', 404);
     audit(req, dish.available ? 'plat remis en vente' : 'plat épuisé', dish.name);
-    emit('menu:updated', dish, 'all');
+    emit('menu:updated', pubDish(dish), 'all');
     res.json(dish);
   }));
 
@@ -324,7 +332,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
       }
       const unit = d.price + picked.reduce((s, p) => s + p.extra, 0);
       total += unit * qty;
-      lines.push({ dish: d._id, name: d.name, price: unit, qty, options: picked, note: String(i.note || '').slice(0, 200), photo: d.photo, station: d.station });
+      lines.push({ dish: d._id, name: d.name, nameEn: d.nameEn || '', price: unit, qty, options: picked, note: String(i.note || '').slice(0, 200), photo: d.photo, station: d.station });
     }
     return { lines, total };
   };
@@ -334,7 +342,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     for (const [id, q] of sumQty(lines)) {
       const d = await Dish.findOneAndUpdate({ _id: id, stock: { $ne: null } }, { $inc: { stock: q } }, { returnDocument: 'after' });
       if (d && d.soldOutAuto && d.stock > 0) { d.available = true; d.soldOutAuto = false; await d.save(); }
-      if (d) emit('menu:updated', d, 'all');
+      if (d) emit('menu:updated', pubDish(d), 'all');
     }
   };
   const takeStock = async (lines) => {
@@ -344,7 +352,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
       if (d) {
         taken.push({ dish: id, qty: q });
         if (d.stock <= 0) { d.available = false; d.soldOutAuto = true; await d.save(); }
-        emit('menu:updated', d, 'all');
+        emit('menu:updated', pubDish(d), 'all');
         continue;
       }
       const cur = await Dish.findById(id);
@@ -374,7 +382,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     let status = 'new';
     if (requireConfirmation() && !(await Order.exists({ table: tableNo, phone: cleanPhone, paid: false, status: { $in: ['new', 'preparing', 'ready', 'served'] }, createdAt: { $gte: new Date(Date.now() - 3 * 3600 * 1000) } }))) status = 'pending';
     const order = await Order.create({
-      status, number: await nextOrderNumber(), table: tableNo, customerName: String(customerName).trim().slice(0, 60),
+      status, ...(await nextOrderNumber()), table: tableNo, customerName: String(customerName).trim().slice(0, 60),
       phone: String(phone).trim().slice(0, 30), items: lines, note: String(note || '').slice(0, 300), total
     });
     emit(status === 'pending' ? 'order:pending' : 'order:new', clean(order));
@@ -414,6 +422,15 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     res.status(201).json({ ok: true });
   }));
 
+  // Retrouver ses commandes après avoir vidé son navigateur : table + téléphone + code de table (présence à table).
+  app.post('/api/orders/recover', cancelLimit, wrap(async (req, res) => {
+    const n = Number(req.body?.table);
+    if (!(await tableExists(n))) return bad(res, 'Table invalide');
+    if (!(await checkTable(req, res, n))) return;
+    const list = await Order.find({ table: n, phone: String(req.body?.phone || '').trim().slice(0, 30), createdAt: { $gte: new Date(Date.now() - 12 * 3600 * 1000) } }).sort({ createdAt: -1 }).limit(20);
+    res.json(list.map(o => ({ _id: o.id, accessKey: o.accessKey })));
+  }));
+
   // plusieurs commandes d'un coup (« Mon espace » du client)
   app.post('/api/orders/batch', wrap(async (req, res) => {
     const refs = (Array.isArray(req.body?.items) ? req.body.items : []).filter(x => x && validId(x.id)).slice(0, 30);
@@ -441,7 +458,8 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     if (req.query.status) q.status = { $in: String(req.query.status).split(',') };
     const since = new Date(); since.setHours(0, 0, 0, 0);
     if (!req.query.status || req.query.status.includes('served')) q.createdAt = { $gte: since };
-    res.json(await Order.find(q).sort({ createdAt: 1 }));
+    const list = await Order.find(q).sort({ createdAt: 1 });
+    res.json(list.map(o => (o.status === 'pending' ? { ...o.toObject({ virtuals: true }), pendingMinutes: pendingMinutes() } : o)));
   }));
 
   const NEXT = { new: 'preparing', preparing: 'ready', ready: 'served' };
@@ -705,7 +723,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     const rows = [['Journal', 'Date', 'Pièce', 'Compte', 'Libellé', 'Débit', 'Crédit']];
     for (const o of orders) {
       const ttc = o.total, ht = Math.round(ttc / (1 + rate / 100)), tva = ttc - ht;
-      const d = ymd(o.paidAt), piece = 'CMD' + o.number, lib = `Vente table ${o.table} cmd ${o.number}`;
+      const d = ymd(o.paidAt), piece = 'CMD' + (o.day || ymd(o.createdAt)).replace(/-/g, '') + '-' + o.number, lib = `Vente table ${o.table} cmd ${o.number}`;
       rows.push(['VT', d, piece, acct[o.payMethod] || acct.cash, lib, ttc, 0]);
       rows.push(['VT', d, piece, sales, lib, 0, ht]);
       if (tva) rows.push(['VT', d, piece, vat, lib + ' (TVA ' + rate + '%)', 0, tva]);
@@ -745,6 +763,22 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     res.json({ ok: true });
   }));
 
+  // Commandes « à confirmer » que personne n'a confirmées à temps : annulées automatiquement (PENDING_MINUTES, 10 par défaut).
+  app.expirePending = async () => {
+    const old = await Order.find({ status: 'pending', createdAt: { $lt: new Date(Date.now() - pendingMinutes() * 60000) } });
+    let n = 0;
+    for (const o of old) {
+      const r = await Order.findOneAndUpdate({ _id: o._id, status: 'pending' }, { $set: { status: 'cancelled', cancelledBy: 'système', cancelReason: 'Aucun serveur n\'a pu confirmer la commande. Appelez un serveur ou recommandez.', 'times.cancelled': new Date() } }, { returnDocument: 'after' });
+      if (!r) continue;
+      n++;
+      await giveStock(r.items);
+      emit('order:updated', r);
+      emit('order:updated', clean(r), `order:${r.id}`);
+      push.notifyOrder(r.id, { title: `Commande n° ${r.number} annulée`, body: 'Aucun serveur n\'a pu la confirmer. Appelez un serveur.', url: `/suivi/${r.id}?k=${r.accessKey}` }).catch(() => {});
+    }
+    return n;
+  };
+
   // ---------- Erreurs ----------
   app.use('/api', (req, res) => bad(res, 'Route inconnue', 404));
   app.use((err, req, res, next) => {
@@ -761,6 +795,8 @@ function pickDish(b = {}, partial = false) {
   const set = (k, v) => { if (!partial || b[k] !== undefined) out[k] = v; };
   set('name', typeof b.name === 'string' ? b.name.trim() : b.name);
   set('description', b.description);
+  set('nameEn', typeof b.nameEn === 'string' ? b.nameEn.trim().slice(0, 80) : b.nameEn);
+  set('descriptionEn', typeof b.descriptionEn === 'string' ? b.descriptionEn.trim().slice(0, 300) : b.descriptionEn);
   if (!partial || b.price !== undefined) out.price = Number(b.price);
   set('category', b.category);
   set('photo', b.photo);

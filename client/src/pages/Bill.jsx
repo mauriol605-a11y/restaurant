@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { t, t as tr, useLang } from '../i18n.js';
+import { t, t as tr, useLang, dn } from '../i18n.js';
 import { Navigate } from 'react-router-dom';
 import { api, fcfa } from '../api.js';
 import { useStore } from '../store.jsx';
@@ -26,7 +26,7 @@ export default function Bill() {
       {orders && !lines.length && <div className="card mute">{t("Aucune commande sur cette table pour l'instant.")}</div>}
       {lines.length > 0 && <>
         <div className="card col" style={{ gap: 10 }}>
-          {lines.map((l, i) => <div key={i} className="row"><span className="grow">{l.qty} × {l.name}{l.options?.length > 0 && <span className="mute"> · {l.options.map(p => p.label).join(', ')}</span>}</span><b>{fcfa(l.price * l.qty)}</b></div>)}
+          {lines.map((l, i) => <div key={i} className="row"><span className="grow">{l.qty} × {dn(l)}{l.options?.length > 0 && <span className="mute"> · {l.options.map(p => p.label).join(', ')}</span>}</span><b>{fcfa(l.price * l.qty)}</b></div>)}
           <div className="row" style={{ borderTop: '1px solid var(--line)', paddingTop: 10, alignItems: 'baseline' }}><span className="grow mute">{t("Total")}</span><span className="h" style={{ fontSize: 30 }}>{fcfa(total)}</span></div>
         </div>
         <div><div className="lbl" style={{ marginBottom: 8 }}>{t("Partager l'addition")}</div>

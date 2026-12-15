@@ -41,7 +41,7 @@ export default function Identify() {
         <header className="w-top"><Logo color="#fff" /><LangSwitch /></header>
         <div className="w-title">
           <span className="w-kicker">{t(BRAND.tagline)}</span>
-          <h1 className="h">{t('Bienvenue chez')} Ci&nbsp;Gusta</h1>
+          <h1 className="h">{t('Bienvenue chez')} {BRAND.name}</h1>
           <p>{t("Commandez depuis votre table, sans attendre. Trois informations et c'est parti.")}</p>
         </div>
         <form className="w-card" onSubmit={submit} noValidate>
@@ -55,7 +55,7 @@ export default function Identify() {
           {scanned
             ? <div className="w-verified"><Icon name="check" size={18} stroke={3} /> {t('Table {n} vérifiée par le QR code', { n: f.table })}</div>
             : <label className="w-field"><Icon name="alert" size={20} /><input value={f.code} onChange={set('code')} inputMode="numeric" maxLength={4} placeholder={t("Code de la table (4 chiffres)")} aria-label={t("Code de la table")} /></label>}
-          <label className="w-consent"><input type="checkbox" checked={f.ok} onChange={e => setF({ ...f, ok: e.target.checked })} /><span>{t("J'accepte que Ci Gusta utilise mon nom et mon téléphone pour ma commande.")} <Link to="/confidentialite">{t("En savoir plus")}</Link></span></label>
+          <label className="w-consent"><input type="checkbox" checked={f.ok} onChange={e => setF({ ...f, ok: e.target.checked })} /><span>{t("J'accepte que {name} utilise mon nom et mon téléphone pour ma commande.", { name: BRAND.name })} <Link to="/confidentialite">{t("En savoir plus")}</Link></span></label>
           {err && <div className="err" role="alert">{err}</div>}
           <button className="send" type="submit">{t("Voir la carte")} <Icon name="arrow" size={22} /></button>
           <div className="w-note">{t("Aucun compte à créer · Aucune application à installer")}</div>

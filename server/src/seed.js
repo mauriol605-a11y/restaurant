@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import { User, Dish, Counter } from './models.js';
+import { User, Dish, Counter, ensureIndexes } from './models.js';
 
 // Prix en FCFA (franc CFA, sans décimales).
 export const DISHES = [
@@ -33,11 +33,31 @@ const OPTS = {
 };
 for (const d of DISHES) if (OPTS[d.category] && !d.name.startsWith('Cornet') && !d.name.startsWith('Burgers duo') && !d.name.startsWith('Coupe')) d.options = OPTS[d.category];
 
+// Traductions anglaises des plats de démonstration (ajoutées sans toucher aux plats déjà modifiés).
+const EN = {
+  'Pizza Margherita': ['Margherita Pizza', 'Tomato, fior di latte mozzarella, fresh basil.'],
+  'Pizza Reine': ['Reine Pizza', 'Tomato, mozzarella, ham, mushrooms.'],
+  'Pizza Poulet': ['Chicken Pizza', 'Marinated chicken, red onions, mozzarella, herbs.'],
+  'Pizza Pepperoni': ['Pepperoni Pizza', 'Tomato, mozzarella, pepperoni, olives.'],
+  "Penne all'arrabbiata": ["Penne all'arrabbiata", 'Penne, spicy tomato sauce, parmesan.'],
+  'Tagliatelles à la bolognaise': ['Tagliatelle bolognese', 'Fresh pasta, slow-cooked bolognese sauce.'],
+  'Spaghetti pomodoro': ['Spaghetti pomodoro', 'Spaghetti, homemade tomato sauce and basil.'],
+  'Burger classique': ['Classic burger', 'Beef, cheddar, lettuce, tomato, onion, house sauce.'],
+  'Burgers duo': ['Burger duo', 'Two mini burgers served with fries.'],
+  'Cornet de glace vanille': ['Vanilla ice cream cone', 'Artisan vanilla ice cream, waffle cone.'],
+  'Cornet chocolat noir': ['Dark chocolate cone', 'Intense dark chocolate ice cream, waffle cone.'],
+  'Coupe gourmande': ['Gourmet sundae', 'Three scoops of your choice, colourful sprinkles.'],
+  'Café espresso': ['Espresso', 'Tight Italian espresso.'],
+  'Café glacé': ['Iced coffee', 'Espresso, ice cream and cold milk.']
+};
+for (const d of DISHES) if (EN[d.name]) { d.nameEn = EN[d.name][0]; d.descriptionEn = EN[d.name][1]; }
+
 const SEED_VERSION = 5;
 
 // Au premier lancement : la carte de démonstration et le compte super admin.
 // Les comptes de la cuisine, de la salle et du gérant se créent ensuite dans l'espace super admin.
 export async function seed({ log = console.log } = {}) {
+  await ensureIndexes();
   const v = await Counter.findById('seedVersion');
   if ((v?.seq || 0) < SEED_VERSION) {
     await Dish.deleteMany({});
@@ -47,6 +67,7 @@ export async function seed({ log = console.log } = {}) {
     await Counter.findOneAndUpdate({ _id: 'seedVersion' }, { seq: SEED_VERSION }, { upsert: true });
     log(`${DISHES.length} plats créés`);
   }
+  for (const [fr, [name, description]] of Object.entries(EN)) await Dish.updateOne({ name: fr, nameEn: { $in: [null, ''] } }, { $set: { nameEn: name, descriptionEn: description } });
   const email = (process.env.SUPERADMIN_EMAIL || 'superadmin@tablo.bj').toLowerCase();
   if (!(await User.findOne({ role: 'superadmin' }))) {
     const password = process.env.SUPERADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url');

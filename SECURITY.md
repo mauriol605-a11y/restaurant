@@ -1,4 +1,4 @@
-# Sécurité — Ci Gusta (commande à table)
+# Sécurité — Casa Demo (commande à table)
 
 ## Mesures en place
 | Risque | Solution |

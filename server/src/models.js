@@ -20,6 +20,8 @@ const userSchema = new Schema({
 const dishSchema = new Schema({
   name: { type: String, required: true, trim: true },
   description: { type: String, default: '' },
+  nameEn: { type: String, default: '' },
+  descriptionEn: { type: String, default: '' },
   price: { type: Number, required: true, min: 0 }, // en centimes
   category: { type: String, enum: ['Pizzas', 'Pâtes', 'Burgers', 'Glaces', 'Boissons'], required: true },
   photo: { type: String, default: '' },
@@ -35,7 +37,9 @@ const dishSchema = new Schema({
 }, { timestamps: true });
 
 const orderSchema = new Schema({
-  number: { type: Number, required: true, unique: true },
+  // Numéro de la commande : repart à 1 chaque jour (unique avec le jour).
+  day: { type: String },
+  number: { type: Number, required: true },
   // Clé secrète remise au client à la commande : elle seule donne accès à la commande en ligne.
   accessKey: { type: String, default: () => crypto.randomBytes(16).toString('base64url') },
   table: { type: Number, required: true, min: 1 },
@@ -44,6 +48,7 @@ const orderSchema = new Schema({
   items: [{
     dish: { type: Schema.Types.ObjectId, ref: 'Dish' },
     name: String,
+    nameEn: String,
     price: Number,
     qty: { type: Number, min: 1 },
     note: { type: String, default: '' },
@@ -68,6 +73,7 @@ const orderSchema = new Schema({
   }
 }, { timestamps: true });
 orderSchema.index({ status: 1, createdAt: 1 });
+orderSchema.index({ day: 1, number: 1 }, { unique: true, partialFilterExpression: { day: { $type: 'string' } } });
 
 const callSchema = new Schema({
   table: { type: Number, required: true },
@@ -112,9 +118,17 @@ export const Shift = model('Shift', shiftSchema);
 export const PushSub = model('PushSub', pushSchema);
 export const Counter = model('Counter', counterSchema);
 
+export const localDay = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 export async function nextOrderNumber() {
-  const c = await Counter.findOneAndUpdate({ _id: 'order' }, { $inc: { seq: 1 } }, { returnDocument: 'after', upsert: true });
-  return 100 + c.seq;
+  const day = localDay();
+  const c = await Counter.findOneAndUpdate({ _id: 'order:' + day }, { $inc: { seq: 1 } }, { returnDocument: 'after', upsert: true });
+  return { day, number: c.seq };
+}
+
+// Anciennes installations : l'unicité du numéro seul est remplacée par jour + numéro.
+export async function ensureIndexes() {
+  await Order.collection.dropIndex('number_1').catch(() => {});
+  await Order.syncIndexes().catch(() => {});
 }
 
 export const TABLE_COUNT = Number(process.env.TABLE_COUNT || 28);

@@ -13,7 +13,7 @@ const DICT = {
  "Votre téléphone": "Your phone",
  "Code de la table (4 chiffres)": "Table code (4 digits)",
  "Code de la table": "Table code",
- "J'accepte que Ci Gusta utilise mon nom et mon téléphone pour ma commande.": "I agree that Ci Gusta uses my name and phone number for my order.",
+ "J'accepte que {name} utilise mon nom et mon téléphone pour ma commande.": "I agree that {name} uses my name and phone number for my order.",
  "En savoir plus": "Learn more",
  "Voir la carte": "See the menu",
  "Aucun compte à créer · Aucune application à installer": "No account to create · No app to install",
@@ -147,6 +147,13 @@ const DICT = {
  "La commande doit garder au moins un plat (sinon, annulez-la)": "The order must keep at least one dish (otherwise cancel it)",
  "Cette commande ne peut plus être annulée": "This order can no longer be cancelled",
  "Trop d'essais de code. Demandez le code à un serveur.": "Too many code attempts. Ask a waiter for the code.",
- "Votre nom est requis": "Your name is required"
+ "Votre nom est requis": "Your name is required",
+ "Un serveur va confirmer votre commande. Sans réponse en {n} minutes, elle sera annulée automatiquement.": "A waiter will confirm your order. If nobody answers within {n} minutes, it is cancelled automatically.",
+ "Retrouver mes commandes": "Find my orders",
+ "Aucune commande trouvée avec ce numéro de téléphone.": "No order found for this phone number.",
+ "Commandes retrouvées.": "Orders found.",
+ "Bientôt épuisé": "Almost sold out",
+ "Aucun": "None",
+ "Choisir": "Choose"
 };
 export default DICT;

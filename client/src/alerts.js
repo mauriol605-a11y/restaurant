@@ -1,3 +1,4 @@
+import { BRAND } from './brand.js';
 // Signal sonore (sans fichier audio) et impression de ticket pour la cuisine.
 let ctx;
 export function beep(times = 2) {
@@ -24,7 +25,7 @@ export function printTicket(o) {
     @page{size:80mm auto;margin:4mm}body{font:15px/1.35 monospace;margin:0;color:#000}
     h1{font-size:34px;margin:0;text-align:center}.c{text-align:center}.l{padding:6px 0;border-bottom:1px dashed #000;font-size:17px}.s{font-size:13px;padding-left:22px}
     .n{border:2px solid #000;padding:6px;margin-top:8px;font-weight:bold}</style>
-    <div class="c">Ci Gusta · CUISINE</div><h1>TABLE ${esc(o.table)}</h1>
+    <div class="c">${esc(BRAND.name)} · CUISINE</div><h1>TABLE ${esc(o.table)}</h1>
     <div class="c">${esc(o.customerName)} · n° ${esc(o.number)} · ${esc(time)}</div><hr>${lines}
     ${o.note ? `<div class="n">REMARQUE : ${esc(o.note)}</div>` : ''}`);
   w.document.close();
@@ -38,7 +39,7 @@ export function notifyReady(o) {
   try { navigator.vibrate?.([200, 100, 200, 100, 400]); } catch { /* ignoré */ }
   beep(3);
   try {
-    if ('Notification' in window && Notification.permission === 'granted') new Notification('Votre plat est prêt !', { body: `Commande n° ${o.number} · un serveur arrive à la table ${o.table}.`, icon: '/brand/favicon.png' });
+    if ('Notification' in window && Notification.permission === 'granted') new Notification('Votre plat est prêt !', { body: `Commande n° ${o.number} · un serveur arrive à la table ${o.table}.`, icon: '/brand/icon-192.png' });
   } catch { /* ignoré */ }
 }
 export const canNotify = () => 'Notification' in window && Notification.permission === 'default';

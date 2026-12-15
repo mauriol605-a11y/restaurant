@@ -33,6 +33,7 @@ before(async () => {
   io = new Server(server, { cors: { origin: '*' } });
   io.on('connection', (s) => { s.join('all'); if (s.handshake.auth?.token) s.join('staff'); if (s.handshake.auth?.orderId) s.join('order:' + s.handshake.auth.orderId); });
   app = createApp({ io });
+  globalThis.__app = app;
   await new Promise(r => server.listen(0, r));
   base = `http://localhost:${server.address().port}`;
   rootToken = await login('root@test.bj');
@@ -77,7 +78,7 @@ test('désactiver un compte bloque la connexion, le réactiver la rétablit, cha
   assert.equal((await api('DELETE', `/api/users/${root.id}`, null, rootToken)).status, 409);
 });
 
-test('la carte Ci Gusta est publique, en FCFA', async () => {
+test('la carte est publique, en FCFA', async () => {
   assert.ok(dishes.length >= 12);
   assert.ok(byName('Pizza Margherita').price === 5000);
 });
@@ -391,7 +392,7 @@ test('supervision : santé, erreurs des navigateurs, alerte webhook limitée', a
   assert.equal(await notify('panne ' + Date.now()), true);
   const same = 'même message';
   assert.equal(await notify(same), true); assert.equal(await notify(same), false, 'pas de rafale d\'alertes identiques');
-  assert.match(calls[0].text, /^\[Ci Gusta\]/);
+  assert.match(calls[0].text, /^\[Casa Demo\]/);
   delete process.env.ALERT_WEBHOOK_URL; srv.close();
 });
 
@@ -404,14 +405,14 @@ test('stock : décompté à la commande, rendu à l\'annulation, plat épuisé t
   const tooMany = await mk(2);
   assert.equal(tooMany.status, 409); assert.match(tooMany.data.error, /il n'en reste que 1/);
   assert.equal((await mk(1)).status, 201);
-  const menu = (await api('GET', '/api/menu')).data.find(x => x._id === d._id);
+  const menu = (await api('GET', '/api/menu', null, gerantToken)).data.find(x => x._id === d._id);
   assert.equal(menu.stock, 0); assert.equal(menu.available, false, 'épuisé tout seul');
   assert.equal((await mk(1)).status, 409);
   await api('PATCH', `/api/orders/${a.data._id}/cancel`, { key: a.data.accessKey });
-  const back = (await api('GET', '/api/menu')).data.find(x => x._id === d._id);
+  const back = (await api('GET', '/api/menu', null, gerantToken)).data.find(x => x._id === d._id);
   assert.equal(back.stock, 2); assert.equal(back.available, true, 'remis en vente après annulation');
   await api('PUT', `/api/dishes/${d._id}`, { stock: '' }, gerantToken);
-  assert.equal((await api('GET', '/api/menu')).data.find(x => x._id === d._id).stock, null);
+  assert.equal((await api('GET', '/api/menu', null, gerantToken)).data.find(x => x._id === d._id).stock, null);
 });
 
 test('modification d\'une commande avant la cuisine, avec stock et total recalculés', async () => {
@@ -474,7 +475,7 @@ test('rapports : par personne, comparaison avec la période précédente, écrit
   const r = await fetch(`${base}/api/reports/export-compta.csv?from=${day}&to=${day}`, { headers: { authorization: 'Bearer ' + gerantToken } });
   const csv = await r.text();
   assert.match(csv, /"Journal";"Date";"Pièce";"Compte"/);
-  const lines = csv.split('\r\n').filter(l => l.includes(`CMD${o.number}`));
+  const lines = csv.split('\r\n').filter(l => l.includes(`CMD${o.day.replace(/-/g, '')}-${o.number}`));
   assert.equal(lines.length, 3);
   const num = (l, i) => Number(l.split(';')[i].replace(/"/g, ''));
   assert.equal(num(lines[0], 5), num(lines[1], 6) + num(lines[2], 6), 'écriture équilibrée : débit = crédits');
@@ -497,4 +498,108 @@ test('notification même page fermée : abonnement lié à la commande, envoi qu
   await api('PATCH', `/api/orders/${o._id}/status`, { status: 'ready' }, cuisineToken);
   await new Promise(r => setTimeout(r, 300));
   assert.equal(sent.length, 1); assert.match(sent[0].payload.title, /prête/); assert.match(sent[0].payload.url, new RegExp(`k=${o.accessKey}`));
+});
+
+
+test('stock : le public ne voit jamais le nombre exact, seulement « bientôt épuisé »', async () => {
+  const d = byName('Café espresso');
+  await api('PUT', `/api/dishes/${d._id}`, { stock: 4 }, gerantToken);
+  const pub = (await api('GET', '/api/menu')).data.find(x => x._id === d._id);
+  assert.equal(pub.stock, undefined); assert.equal(pub.low, true); assert.equal(pub.soldOutAuto, undefined);
+  assert.equal((await api('GET', '/api/menu', null, gerantToken)).data.find(x => x._id === d._id).stock, 4);
+  await api('PUT', `/api/dishes/${d._id}`, { stock: 50 }, gerantToken);
+  assert.equal((await api('GET', '/api/menu')).data.find(x => x._id === d._id).low, false);
+  await api('PUT', `/api/dishes/${d._id}`, { stock: '' }, gerantToken);
+});
+
+test('plats en anglais : nom et description modifiables par le gérant', async () => {
+  const d = byName('Café glacé');
+  assert.equal(d.nameEn, 'Iced coffee');
+  await api('PUT', `/api/dishes/${d._id}`, { nameEn: 'Iced latte' }, gerantToken);
+  const o = (await api('POST', '/api/orders', { customerName: 'En', phone: '95000010', table: 17, items: [{ dishId: d._id, qty: 1 }] })).data;
+  assert.equal(o.items[0].nameEn, 'Iced latte');
+  await api('PATCH', `/api/orders/${o._id}/cancel`, { key: o.accessKey });
+});
+
+test('numéro de commande : repart à 1 chaque jour, unique par jour', async () => {
+  const { nextOrderNumber, localDay } = await import('../src/models.js');
+  const a = await nextOrderNumber(), b = await nextOrderNumber();
+  assert.equal(a.day, localDay()); assert.equal(b.number, a.number + 1);
+  const o = (await api('POST', '/api/orders', { customerName: 'Num', phone: '95000011', table: 18, items: [{ dishId: byName('Spaghetti')._id, qty: 1 }] })).data;
+  assert.equal(o.day, localDay()); assert.equal(o.number, b.number + 1);
+  // un nouveau jour repart à 1
+  const { Counter } = await import('../src/models.js');
+  const c = await Counter.findOneAndUpdate({ _id: 'order:2099-01-01' }, { $inc: { seq: 1 } }, { returnDocument: 'after', upsert: true });
+  assert.equal(c.seq, 1);
+  await api('PATCH', `/api/orders/${o._id}/cancel`, { key: o.accessKey });
+});
+
+test('commande à confirmer : annulée automatiquement après le délai, stock rendu', async () => {
+  process.env.REQUIRE_CONFIRMATION = 'true'; process.env.PENDING_MINUTES = '10';
+  try {
+    const d = byName('Café espresso');
+    await api('PUT', `/api/dishes/${d._id}`, { stock: 5 }, gerantToken);
+    const o = (await api('POST', '/api/orders', { customerName: 'Attente', phone: '95000012', table: 19, items: [{ dishId: d._id, qty: 2 }] })).data;
+    assert.equal(o.status, 'pending'); assert.equal(o.pendingMinutes, 10);
+    assert.equal(await globalThis.__app.expirePending(), 0, 'pas encore expirée');
+    const { Order } = await import('../src/models.js');
+    await Order.collection.updateOne({ _id: new mongoose.Types.ObjectId(o._id) }, { $set: { createdAt: new Date(Date.now() - 11 * 60000) } });
+    assert.equal(await globalThis.__app.expirePending(), 1);
+    const after = (await api('GET', `/api/orders/${o._id}?k=${o.accessKey}`)).data;
+    assert.equal(after.status, 'cancelled'); assert.equal(after.cancelledBy, 'système'); assert.match(after.cancelReason, /serveur/);
+    assert.equal((await api('GET', '/api/menu', null, gerantToken)).data.find(x => x._id === d._id).stock, 5, 'stock rendu');
+    await api('PUT', `/api/dishes/${d._id}`, { stock: '' }, gerantToken);
+  } finally { process.env.REQUIRE_CONFIRMATION = 'false'; }
+});
+
+test('retrouver ses commandes après avoir vidé le navigateur : table + téléphone + code de table', async () => {
+  const o = (await api('POST', '/api/orders', { customerName: 'Perdu', phone: '95000013', table: 20, items: [{ dishId: byName('Spaghetti')._id, qty: 1 }] })).data;
+  const ok = await api('POST', '/api/orders/recover', { table: 20, phone: '95000013', code: codes[20] });
+  assert.equal(ok.status, 200); assert.equal(ok.data.find(x => x._id === o._id).accessKey, o.accessKey);
+  assert.equal((await api('POST', '/api/orders/recover', { table: 20, phone: '95000013', code: '0000' })).status, 403, 'sans le bon code : refusé');
+  assert.equal((await api('POST', '/api/orders/recover', { table: 20, phone: '95999999', code: codes[20] })).data.length, 0, 'autre téléphone : rien');
+  await api('PATCH', `/api/orders/${o._id}/cancel`, { key: o.accessKey });
+});
+
+test('double authentification obligatoire (REQUIRE_2FA) pour gérant et super admin, pas pour les autres', async () => {
+  process.env.REQUIRE_2FA = 'true';
+  try {
+    const r = await api('GET', '/api/reports', null, gerantToken);
+    assert.equal(r.status, 403); assert.equal(r.data.need2fa, true);
+    assert.equal((await api('GET', '/api/users', null, rootToken)).data.need2fa, true);
+    assert.equal((await api('GET', '/api/auth/me', null, gerantToken)).data.need2fa, true, 'on peut encore activer la 2FA');
+    assert.equal((await api('POST', '/api/auth/2fa/setup', null, gerantToken)).status, 200);
+    assert.equal((await api('GET', '/api/floor', null, staffToken)).status, 200, 'la salle n\'est pas concernée');
+  } finally { process.env.REQUIRE_2FA = 'false'; }
+});
+
+test('copie hors serveur : chaque sauvegarde vérifiée est copiée dans BACKUP_COPY_DIR', async () => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const { scheduleBackups } = await import('../src/backup.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-b1-')), copy = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-b2-'));
+  process.env.BACKUP_COPY_DIR = copy;
+  const logs = [];
+  const timer = scheduleBackups(dir, { log: (m) => logs.push(m) });
+  for (let i = 0; i < 50 && !logs.some(l => /Copie/.test(l)); i++) await new Promise(r => setTimeout(r, 200));
+  clearInterval(timer); delete process.env.BACKUP_COPY_DIR;
+  assert.equal(fs.readdirSync(copy).length, 1); assert.match(fs.readdirSync(copy)[0], /^sauvegarde-/);
+  fs.rmSync(dir, { recursive: true }); fs.rmSync(copy, { recursive: true });
+});
+
+test('temps réel partagé : un événement émis par un serveur atteint les écrans connectés à l\'autre', async () => {
+  const { startRelay } = await import('../src/realtime.js');
+  const mk = async () => { const srv = http.createServer(); const s = new Server(srv, { cors: { origin: '*' } }); s.on('connection', (c) => c.join('staff')); await new Promise(r => srv.listen(0, r)); const relay = await startRelay(s, mongoose.connection.db, { name: 'test_events' }); return { srv, s, relay }; };
+  const A = await mk(), B = await mk();
+  const onB = ioc('http://localhost:' + B.srv.address().port, { transports: ['websocket'] });
+  const onA = ioc('http://localhost:' + A.srv.address().port, { transports: ['websocket'] });
+  const got = new Promise((res) => onB.on('order:new', res));
+  const echo = []; onA.on('order:new', (m) => echo.push(m));
+  await Promise.all([new Promise(r => onB.on('connect', r)), new Promise(r => onA.on('connect', r))]);
+  await new Promise(r => setTimeout(r, 500));
+  A.s.to('staff').emit('order:new', { number: 77 }); A.relay.publish('staff', 'order:new', { number: 77 });
+  const msg = await Promise.race([got, new Promise(r => setTimeout(() => r(null), 6000))]);
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(msg?.number, 77, 'reçu sur l\'autre serveur');
+  assert.equal(echo.length, 1, 'pas de doublon sur le serveur d\'origine');
+  onA.close(); onB.close(); A.relay.close(); B.relay.close(); A.s.close(); B.s.close();
 });

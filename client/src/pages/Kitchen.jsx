@@ -79,7 +79,7 @@ export default function Kitchen() {
 
   return (
     <StaffShell title="Cuisine" subtitle="Les commandes arrivent ici en direct. Lancez la préparation, puis marquez le plat prêt."
-      tabs={<div className="tabs"><button className={'tab' + (sound ? ' on' : '')} onClick={toggleSound} aria-pressed={sound}><Icon name="bell" size={16} />{sound ? 'Son activé' : 'Activer le son'}</button>{STATIONS.map(([k, l]) => <button key={k} className={'tab' + (station === k ? ' on' : '')} onClick={() => setStation(k)}>{l}<b>{count(k)}</b></button>)}</div>}>
+      tabs={<div className="ws-tools"><button className={'sound-btn' + (sound ? ' on' : '')} onClick={toggleSound} aria-pressed={sound} title={sound ? 'Son activé' : 'Son coupé'}><Icon name={sound ? 'volume' : 'mute'} size={18} /><span>{sound ? 'Son activé' : 'Son coupé'}</span></button><div className="seg" role="group" aria-label="Poste">{STATIONS.map(([k, l]) => <button key={k} className={station === k ? 'on' : ''} aria-pressed={station === k} onClick={() => setStation(k)}>{l}<b>{count(k)}</b></button>)}</div></div>}>
       {err && <div className="err" role="alert">{err}</div>}
       <div className="kanban">
         <Column st="new" title="Nouvelles" hint="Aucune nouvelle commande." cls="c-new" />

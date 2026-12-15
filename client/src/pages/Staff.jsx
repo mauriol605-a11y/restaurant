@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getStaff, logout } from '../api.js';
-import { Back, Logo } from '../components.jsx';
+import { Logo, Icon } from '../components.jsx';
 import { home, ROLE_LABEL } from '../roles.js';
 import PasswordButton from './PasswordButton.jsx';
 
@@ -11,6 +11,8 @@ export const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${Str
 // Cadre clair des postes « Cuisine » et « Salle ».
 export function StaffShell({ title, subtitle, tabs, children }) {
   const nav = useNavigate();
+  const [menu, setMenu] = useState(false);
+  const [acct, setAcct] = useState(false);
   const s = getStaff();
   if (!s) { window.location.replace('/staff'); return null; }
   const boss = s.user.role === 'gerant' || s.user.role === 'superadmin';
@@ -19,17 +21,24 @@ export function StaffShell({ title, subtitle, tabs, children }) {
     <div className="ws">
       <header className="ws-bar">
         <div className="ws-l">
-          {boss && <Back to={home(s.user.role)} label="Tableau de bord" />}
-          <Logo size={40} />
+          {boss && <button className="ico-btn" title="Tableau de bord" aria-label="Tableau de bord" onClick={() => nav(home(s.user.role))}><Icon name="left" size={20} /></button>}
+          <Logo size={36} />
         </div>
         <div className="ws-tabs">{tabs}</div>
         <div className="ws-r">
-          <span className="ws-user"><b>{s.user.name}</b><small>{ROLE_LABEL[s.user.role]}</small></span>
-          <button className="ws-quit" onClick={() => nav('/staff/aide')}>Aide</button>
-          <PasswordButton />
-          <button className="ws-quit" onClick={out}>Quitter</button>
+          <button className="ws-av" aria-haspopup="menu" aria-expanded={menu} title="Menu" onClick={() => setMenu(m => !m)}>
+            <span className="av" aria-hidden="true">{(s.user.name || '?').trim().charAt(0).toUpperCase()}</span>
+            <span className="ws-user"><b>{s.user.name}</b><small>{ROLE_LABEL[s.user.role]}</small></span>
+          </button>
+          {menu && <><div className="ws-scrim" onClick={() => setMenu(false)} />
+            <div className="ws-menu" role="menu">
+              <button role="menuitem" onClick={() => { setMenu(false); nav('/staff/aide'); }}><Icon name="help" size={18} />Aide</button>
+              <button role="menuitem" onClick={() => { setMenu(false); setAcct(true); }}><Icon name="user" size={18} />Mon compte</button>
+              <button role="menuitem" onClick={out}><Icon name="logout" size={18} />Quitter</button>
+            </div></>}
         </div>
       </header>
+      <PasswordButton hideTrigger open={acct} onClose={() => setAcct(false)} />
       <main className="ws-main">
         <div className="ws-head"><h1 className="h">{title}</h1>{subtitle && <p>{subtitle}</p>}</div>
         {children}
@@ -37,4 +46,3 @@ export function StaffShell({ title, subtitle, tabs, children }) {
     </div>
   );
 }
-

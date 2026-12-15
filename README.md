@@ -1,4 +1,4 @@
-# tablo · Commande à table par QR code (démo : Ci Gusta, Cotonou)
+# tablo · Commande à table par QR code (démo : Casa Demo, Cotonou)
 
 - **Front-end** : React (Vite) dans `client/`
 - **Back-end** : Node.js + Express + Socket.io dans `server/`

@@ -1,4 +1,4 @@
-# Maintenance et support — Ci Gusta
+# Maintenance et support — Casa Demo
 
 Ce document décrit **qui fait quoi** après la livraison. Les points entre crochets sont à compléter et à signer entre le restaurant et le prestataire : le code ne peut pas les décider à votre place.
 

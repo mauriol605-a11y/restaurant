@@ -12,7 +12,8 @@
     "test": "node --test --test-concurrency=1 test/",
     "backup": "node src/backup.js backup",
     "backup:verify": "node src/backup.js verify",
-    "restore": "node src/backup.js restore"
+    "restore": "node src/backup.js restore",
+    "demo:clean": "node src/clean-demo.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

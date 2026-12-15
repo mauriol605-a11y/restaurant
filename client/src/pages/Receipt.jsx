@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { t, useLang } from '../i18n.js';
+import { t, useLang, dn } from '../i18n.js';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { api, fcfa } from '../api.js';
 import { BRAND } from '../brand.js';
+import { Logo } from '../components.jsx';
 
 const METHOD = { cash: 'Espèces', momo: 'Mobile Money', card: 'Carte' };
 
@@ -20,13 +21,13 @@ export default function Receipt() {
   return (
     <div className="receipt-wrap">
       <article className="receipt" aria-label={t("Reçu")}>
-        <img src="/brand/ci-gusta.webp" alt={BRAND.name} style={{ height: 54, alignSelf: 'center' }} />
+        <div style={{ alignSelf: 'center' }}><Logo size={52} /></div>
         <div className="mute" style={{ textAlign: 'center', fontSize: 13 }}>{BRAND.tagline || ''}</div>
         <hr />
         <div className="row"><span className="grow">{t('Commande n°')} {o.number}</span><span>{t('Table')} {o.table}</span></div>
         <div className="mute" style={{ fontSize: 13 }}>{d.toLocaleDateString('fr-FR')} à {d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })} · {o.customerName}</div>
         <hr />
-        {o.items.map((l, i) => <div key={i} className="row"><span className="grow">{l.qty} × {l.name}{l.options?.length > 0 && <small className="mute"> ({l.options.map(p => p.label).join(', ')})</small>}</span><span>{fcfa(l.price * l.qty)}</span></div>)}
+        {o.items.map((l, i) => <div key={i} className="row"><span className="grow">{l.qty} × {dn(l)}{l.options?.length > 0 && <small className="mute"> ({l.options.map(p => p.label).join(', ')})</small>}</span><span>{fcfa(l.price * l.qty)}</span></div>)}
         <hr />
         <div className="row"><b className="grow">{t("Total TTC")}</b><b className="h" style={{ fontSize: 22 }}>{fcfa(o.total)}</b></div>
         <div className="mute" style={{ fontSize: 13 }}>{o.paid ? `${t('Réglé')} : ${t(METHOD[o.payMethod] || '')}` : t('À régler à la table')}</div>

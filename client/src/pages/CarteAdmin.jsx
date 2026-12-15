@@ -16,7 +16,7 @@ const textToOpts = (t = '') => t.split('\n').map(l => l.trim()).filter(Boolean).
   const choices = l.slice(i + 1).split(',').map(c => c.trim()).filter(Boolean).map(c => { const m = c.match(/^(.*?)\s*\+\s*(\d+)$/); return m ? { label: m[1].trim(), extra: Number(m[2]) } : { label: c, extra: 0 }; });
   return choices.length ? [{ name: head.replace(/\*$/, '').trim(), required: head.endsWith('*'), choices }] : [];
 });
-const EMPTY = { name: '', description: '', price: '', category: 'Pizzas', station: 'chaud', photo: '/img/pizza3.jpg', allergens: [], available: true, featured: false, stock: '' };
+const EMPTY = { name: '', description: '', price: '', category: 'Pizzas', station: 'chaud', photo: '/img/pizza3.jpg', allergens: [], available: true, featured: false, stock: '', nameEn: '', descriptionEn: '' };
 
 export default function CarteAdmin() {
   const [dishes, setDishes] = useState([]);
@@ -62,6 +62,9 @@ export default function CarteAdmin() {
           <label className="col" style={{ gap: 6 }}><span className="lbl">Stock (laisser vide = non suivi)</span><input className="in" value={edit.stock ?? ''} onChange={set('stock')} inputMode="numeric" placeholder="ex. 20 portions" /><span className="mute" style={{ fontSize: 12 }}>Chaque commande le diminue ; à 0, le plat passe en « épuisé » tout seul.</span></label>
           <label className="col" style={{ gap: 6 }}><span className="lbl">Poste en cuisine</span><select className="in" value={edit.station} onChange={set('station')}>{STATIONS.map(c => <option key={c}>{c}</option>)}</select></label>
           <label className="col" style={{ gap: 6 }}><span className="lbl">Description</span><textarea className="in" value={edit.description} onChange={set('description')} /></label>
+          <label className="col" style={{ gap: 6 }}><span className="lbl">Description en anglais (facultatif)</span><textarea className="in" value={edit.descriptionEn ?? ''} onChange={set('descriptionEn')} /></label>
+          <label className="col" style={{ gap: 6 }}><span className="lbl">Nom en anglais (facultatif)</span><input className="in" value={edit.nameEn ?? ''} onChange={set('nameEn')} /></label>
+          <label className="col" style={{ gap: 6 }}><span className="lbl">Description en anglais (facultatif)</span><textarea className="in" value={edit.descriptionEn ?? ''} onChange={set('descriptionEn')} /></label>
           <label className="col" style={{ gap: 6 }}><span className="lbl">Options au choix (une par ligne)</span>
             <textarea className="in" rows={3} value={edit.optionsText ?? optsToText(edit.options)} onChange={set('optionsText')} placeholder={'Taille* : Moyenne, Grande +1500\nSuppléments : Olives +300, Fromage +500'} />
             <span className="mute" style={{ fontSize: 12 }}>« * » après le nom = choix obligatoire. « +1500 » = supplément en FCFA.</span></label>

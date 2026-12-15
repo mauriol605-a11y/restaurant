@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { t, useLang } from '../i18n.js';
+import { t, useLang, dn } from '../i18n.js';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { api, fcfa } from '../api.js';
 import { useStore } from '../store.jsx';
@@ -43,12 +43,12 @@ export default function Cart() {
               <div key={i} className="line-item">
                 <div className="tile ph-sq"><img src={l.photo} alt="" /></div>
                 <div className="grow">
-                  <b className="nm">{l.name}</b>
+                  <b className="nm">{dn(l)}</b>
                   {l.options?.length > 0 && <div className="mute" style={{ fontSize: 12.5 }}>{l.options.map(o => o.label).join(' · ')}</div>}
                   {l.note && <div className="mute" style={{ fontSize: 12.5 }}>{l.note}</div>}
                   <div className="price">{fcfa(l.price * l.qty)}</div>
                 </div>
-                <div className="qty" role="group" aria-label={`Quantité ${l.name}`}>
+                <div className="qty" role="group" aria-label={`Quantité ${dn(l)}`}>
                   <button onClick={() => l.qty > 1 ? setQty(i, -1) : remove(i)} aria-label={t("Moins")}><Icon name={l.qty > 1 ? 'minus' : 'trash'} size={17} stroke={2.6} /></button>
                   <b>{l.qty}</b>
                   <button onClick={() => setQty(i, 1)} aria-label={t("Plus")}><Icon name="plus" size={17} stroke={2.6} /></button>

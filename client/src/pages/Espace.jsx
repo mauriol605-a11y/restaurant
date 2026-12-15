@@ -11,12 +11,20 @@ import { askNotify, canNotify, notifyReady } from '../alerts.js';
 // « Mon espace » : le tableau de bord du client à sa table.
 export default function Espace() {
   useLang();
-  const { customer, orders: refs, leave } = useStore();
+  const { customer, orders: refs, leave, rememberOrder } = useStore();
   const nav = useNavigate();
   const { state } = useLocation();
   const [orders, setOrders] = useState(null);
   const [sent, setSent] = useState('');
   const [err, setErr] = useState('');
+  const recover = async () => {
+    setErr('');
+    try {
+      const r = await api('/orders/recover', { method: 'POST', body: { table: Number(customer.table), phone: customer.phone, code: customer.code } });
+      if (!r.length) return setErr(t('Aucune commande trouvée avec ce numéro de téléphone.'));
+      r.reverse().forEach(x => rememberOrder({ _id: x._id, accessKey: x.accessKey }));
+    } catch (e) { setErr(e.message); }
+  };
   const keyOf = (id) => refs.find(r => r.id === id)?.key || '';
   const load = useCallback(() => refs.length ? api('/orders/batch', { method: 'POST', body: { items: refs.map(r => ({ id: r.id, k: r.key })) } }).then(setOrders).catch(e => setErr(e.message)) : setOrders([]), [refs.map(r => r.id).join(',')]); // eslint-disable-line
   useEffect(() => { load(); }, [load]);
@@ -56,6 +64,7 @@ export default function Espace() {
         {sent && <div className="ok" role="status">{sent === 'bill' ? t('Addition demandée : un serveur arrive.') : t('Un serveur arrive à votre table.')}</div>}
         <div className="sec-title"><h2 className="h">{t("Mes commandes")}</h2><Link to="/carte" className="pill-btn"><Icon name="plus" size={18} stroke={2.6} />{t("Commander")}</Link></div>
         {orders === null && <div className="mute">{t("Chargement…")}</div>}
+        {orders && !list.length && customer.phone && <div className="card col" style={{ gap: 8 }}><span>{t('Vous avez changé de téléphone ou vidé votre navigateur ?')}</span><button className="btn line" onClick={recover}>{t('Retrouver mes commandes')}</button>{err && <div className="err">{err}</div>}</div>}
         {orders && !list.length && <div className="card mute" style={{ textAlign: 'center', padding: 28 }}>{t("Vous n'avez pas encore commandé.")}<div style={{ marginTop: 12 }}><Link to="/carte" className="btn soft sm auto" style={{ display: 'inline-flex' }}>{t("Voir la carte")}</Link></div></div>}
         <div className="col" style={{ gap: 12 }}>
           {list.map(o => (
