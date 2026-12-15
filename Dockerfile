@@ -17,6 +17,7 @@ COPY server/package.json server/
 COPY client/package.json client/
 RUN npm ci --omit=dev -w tablo-server && npm cache clean --force
 COPY server/src server/src
+RUN mkdir -p /app/sauvegardes && chown node:node /app/sauvegardes
 COPY --from=build /app/client/dist client/dist
 USER node
 EXPOSE 4000

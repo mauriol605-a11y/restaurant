@@ -16,8 +16,7 @@ export default function Overview() {
     try { const [s, o, c] = await Promise.all([api('/stats', { auth: true }), api('/orders', { auth: true }), api('/calls', { auth: true })]); setStats(s); setOrders(o); setCalls(c); } catch (e) { setErr(e.message); }
   }, []);
   useEffect(() => { load(); }, [load]);
-  const token = JSON.parse(localStorage.getItem('staff') || '{}').token;
-  useLive({ token }, { connect: load, 'order:new': load, 'order:updated': load, 'call:new': load, 'call:updated': load });
+  useLive({ staff: true }, { connect: load, 'order:new': load, 'order:pending': load, 'order:updated': load, 'call:new': load, 'call:updated': load });
   const col = (st) => orders.filter(o => o.status === st);
 
   const Kpi = ({ icon, tone, label, value, sub }) => (

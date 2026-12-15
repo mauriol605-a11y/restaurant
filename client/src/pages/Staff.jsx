@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getStaff, setStaff } from '../api.js';
+import { getStaff, logout } from '../api.js';
 import { Back, Logo } from '../components.jsx';
 import { home, ROLE_LABEL } from '../roles.js';
 import PasswordButton from './PasswordButton.jsx';
@@ -13,7 +13,7 @@ export function StaffShell({ title, subtitle, tabs, children }) {
   const nav = useNavigate();
   const s = getStaff();
   const boss = s.user.role === 'gerant' || s.user.role === 'superadmin';
-  const out = () => { setStaff(null); nav('/staff'); };
+  const out = () => logout().then(() => nav('/staff'));
   return (
     <div className="ws">
       <header className="ws-bar">

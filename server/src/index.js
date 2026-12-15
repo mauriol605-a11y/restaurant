@@ -9,7 +9,12 @@ import { createApp } from './app.js';
 import { connectDb } from './db.js';
 import { seed } from './seed.js';
 import { corsOrigins, retentionDays, jwtSecret } from './config.js';
-import { verifyToken } from './auth.js';
+import { verifyToken, cookieToken } from './auth.js';
+import { scheduleBackups } from './backup.js';
+import { recordError, notify } from './alerts.js';
+import { Order } from './models.js';
+import { sameCode } from './config.js';
+import mongoose from 'mongoose';
 import { purgePersonalData } from './privacy.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -25,10 +30,14 @@ const origins = corsOrigins();
 const io = new Server(httpServer, { cors: origins.length ? { origin: origins } : process.env.NODE_ENV === 'production' ? undefined : { origin: '*' } });
 io.on('connection', async (socket) => {
   socket.join('all');
-  const { token, orderId, orderIds } = socket.handshake.auth || {};
-  if (token) { const u = await verifyToken(token); if (u) { socket.data.userId = u.id; socket.join('staff'); } }
-  if (orderId) socket.join(`order:${orderId}`);
-  if (Array.isArray(orderIds)) orderIds.slice(0, 30).forEach((id) => socket.join(`order:${id}`));
+  const { token, orderKeys } = socket.handshake.auth || {};
+  const staffToken = token || cookieToken(socket.handshake.headers.cookie);
+  if (staffToken) { const u = await verifyToken(staffToken); if (u) { socket.data.userId = u.id; socket.join('staff'); } }
+  // Un client ne rejoint le suivi d'une commande qu'avec sa clé secrète.
+  if (Array.isArray(orderKeys) && orderKeys.length) {
+    const found = await Order.find({ _id: { $in: orderKeys.map(x => x?.id).filter(id => mongoose.isValidObjectId(id)).slice(0, 30) } }).select('accessKey');
+    for (const o of found) { const k = orderKeys.find(x => x?.id === o.id)?.k; if (typeof k === 'string' && sameCode(k, o.accessKey)) socket.join(`order:${o.id}`); }
+  }
 });
 
 app = createApp({ io, publicUrl: process.env.PUBLIC_URL || 'http://localhost:5173' });
@@ -43,5 +52,11 @@ if (fs.existsSync(dist)) {
 // Conservation limitée des données personnelles : les téléphones sont effacés après RETENTION_DAYS jours.
 const purge = () => purgePersonalData(retentionDays()).then(n => n && console.log(`${n} numéro(s) de téléphone effacé(s) (conservation ${retentionDays()} j)`)).catch(e => console.error('purge', e.message));
 purge(); setInterval(purge, 6 * 3600 * 1000).unref();
+
+// Sauvegarde quotidienne automatique (activée si BACKUP_DIR est défini ; en production avec Docker : /app/sauvegardes).
+scheduleBackups.onError = (e) => notify('Échec de la sauvegarde : ' + e.message);
+process.on('unhandledRejection', (e) => { console.error(e); recordError('serveur', e, 'unhandledRejection'); });
+process.on('uncaughtException', async (e) => { console.error(e); await recordError('serveur', e, 'uncaughtException'); process.exit(1); });
+if (process.env.BACKUP_DIR) scheduleBackups(path.resolve(process.env.BACKUP_DIR), { keep: Number(process.env.BACKUP_KEEP || 30) });
 
 httpServer.listen(PORT, () => console.log(`API prête sur http://localhost:${PORT}`));

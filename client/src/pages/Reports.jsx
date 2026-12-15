@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { api, fcfa, getStaff } from '../api.js';
+import { api, fcfa } from '../api.js';
 import AdminLayout from './AdminLayout.jsx';
 
 const ymd = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -20,7 +20,7 @@ export default function Reports() {
 
   const exportCsv = async () => {
     try {
-      const res = await fetch(`/api/reports/export.csv?from=${from}&to=${to}`, { headers: { Authorization: 'Bearer ' + getStaff().token } });
+      const res = await fetch(`/api/reports/export.csv?from=${from}&to=${to}`);
       if (!res.ok) throw new Error('Export impossible');
       const url = URL.createObjectURL(await res.blob());
       const a = document.createElement('a'); a.href = url; a.download = `commandes-${from}-${to}.csv`; a.click();

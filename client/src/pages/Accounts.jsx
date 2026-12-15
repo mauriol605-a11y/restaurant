@@ -57,6 +57,7 @@ export default function Accounts() {
             <div className="grow" style={{ minWidth: 160 }}><b>{u.name}</b><div className="mute" style={{ fontSize: 13.5, overflowWrap: 'anywhere' }}>{u.email}</div></div>
             <span className="pill">{ROLE_LABEL[u.role]}</span>
             {u.role !== 'superadmin' && <>
+              {u.totp && <button className="btn sm line auto" title="À utiliser si la personne a perdu son téléphone" onClick={() => confirm(`Réinitialiser la double authentification de ${u.name} ?`) && patch(u, { reset2fa: true })}>2FA ✓ · Réinitialiser</button>}
               {u.locked && <button className="btn sm red auto" onClick={() => patch(u, { unlock: true })}>Verrouillé · Débloquer</button>}
               <span style={{ fontSize: 13, fontWeight: 700, color: u.active ? 'var(--green)' : 'var(--mute)' }}>{u.active ? 'Actif' : 'Désactivé'}</span>
               <button className={'sw' + (u.active ? ' on' : '')} role="switch" aria-checked={u.active} aria-label={`Compte de ${u.name} actif`} onClick={() => patch(u, { active: !u.active })} />

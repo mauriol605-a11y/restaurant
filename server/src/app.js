@@ -5,8 +5,10 @@ import QRCode from 'qrcode';
 import mongoose from 'mongoose';
 import helmet from 'helmet';
 import { User, Dish, Order, Call, Counter, Audit, nextOrderNumber, TABLE_COUNT } from './models.js';
-import { verifyToken, signToken, passwordProblem } from './auth.js';
-import { jwtSecret, requireTableCode, tableCode, sameCode, limiter, corsOrigins, PROD } from './config.js';
+import { recordError } from './alerts.js';
+import { ErrorLog } from './models.js';
+import { verifyToken, signToken, passwordProblem, cookieToken, sessionCookie, clearCookie, newTotpSecret, checkTotp, otpauthUrl } from './auth.js';
+import { jwtSecret, requireConfirmation, requireTableCode, tableCode, sameCode, limiter, corsOrigins, PROD } from './config.js';
 
 jwtSecret(); // refuse de démarrer en production sans secret solide
 const DUMMY_HASH = bcrypt.hashSync('mot-de-passe-factice', 11);
@@ -30,26 +32,27 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
   app.use(express.json({ limit: '100kb' }));
 
   // Limites de débit : connexion, commandes, appels, annulations, essais de code de table.
-  const loginLimit = limiter({ windowMs: 15 * 60000, max: 10, message: 'Trop de tentatives de connexion. Réessayez dans 15 minutes.' });
-  const orderLimit = limiter({ windowMs: 10 * 60000, max: 12, message: 'Trop de commandes envoyées. Patientez quelques minutes ou appelez un serveur.' });
-  const callLimit = limiter({ windowMs: 10 * 60000, max: 20, message: 'Trop d\'appels. Un serveur arrive.' });
-  const cancelLimit = limiter({ windowMs: 10 * 60000, max: 15 });
-  const codeFails = limiter({ windowMs: 10 * 60000, max: 8, message: 'Trop d\'essais de code. Demandez le code à un serveur.' });
+  const loginLimit = limiter({ name: 'login', windowMs: 15 * 60000, max: 10, message: 'Trop de tentatives de connexion. Réessayez dans 15 minutes.' });
+  const orderLimit = limiter({ name: 'order', windowMs: 10 * 60000, max: 12, message: 'Trop de commandes envoyées. Patientez quelques minutes ou appelez un serveur.' });
+  const callLimit = limiter({ name: 'call', windowMs: 10 * 60000, max: 20, message: 'Trop d\'appels. Un serveur arrive.' });
+  const cancelLimit = limiter({ name: 'cancel', windowMs: 10 * 60000, max: 15 });
+  const codeFails = limiter({ name: 'code', windowMs: 10 * 60000, max: 8, message: 'Trop d\'essais de code. Demandez le code à un serveur.' });
 
   // Code de table : prouve la présence à table. Désactivable (REQUIRE_TABLE_CODE=false) pour les essais.
   const epoch = async () => (await Counter.findById('codeEpoch'))?.seq || 0;
   const checkTable = async (req, res, table) => {
     if (!requireTableCode()) return true;
-    if (codeFails.blocked(req)) { bad(res, 'Trop d\'essais de code. Demandez le code à un serveur.', 429); return false; }
+    if (await codeFails.blocked(req)) { bad(res, 'Trop d\'essais de code. Demandez le code à un serveur.', 429); return false; }
     if (!sameCode(req.body?.code, tableCode(table, await epoch()))) {
-      codeFails.count(req);
+      await codeFails.count(req);
       bad(res, 'Code de table incorrect. Le code à 4 chiffres est inscrit sur votre table, à côté du QR code.', 403);
       return false;
     }
     return true;
   };
   // Les numéros de téléphone ne sortent jamais vers le public.
-  const clean = (o) => { const j = o.toObject ? o.toObject() : { ...o }; delete j.phone; return j; };
+  const clean = (o) => { const j = o.toObject ? o.toObject() : { ...o }; delete j.phone; delete j.accessKey; return j; };
+  const keyOk = (o, k) => !!o && typeof k === 'string' && sameCode(k, o.accessKey);
   const emit = (event, payload, room = 'staff') => io && io.to(room).emit(event, payload);
 
   const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -59,7 +62,12 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
   // Le rôle vient toujours de la base (jamais du jeton) : un compte désactivé ou révoqué est refusé immédiatement.
   const auth = (minRole) => async (req, res, next) => {
     const h = req.headers.authorization || '';
-    const token = h.startsWith('Bearer ') ? h.slice(7) : null;
+    let token = h.startsWith('Bearer ') ? h.slice(7) : null;
+    if (!token) {
+      token = cookieToken(req.headers.cookie);
+      // Session par cookie : en plus de SameSite=Strict, toute écriture doit porter l'en-tête maison (bloque les requêtes venues d'un autre site).
+      if (token && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers['x-tablo'] !== '1') return bad(res, 'Requête refusée', 403);
+    }
     if (!token) return bad(res, 'Authentification requise', 401);
     const p = await verifyToken(token).catch(() => null);
     if (!p) return bad(res, 'Session expirée', 401);
@@ -77,7 +85,18 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
   const manager = auth('gerant');
   const root = auth('superadmin');
 
-  app.get('/api/health', (req, res) => res.json({ ok: true }));
+  // Pour les outils de surveillance (UptimeRobot, Docker…) : 200 si le site ET la base répondent, 503 sinon.
+  app.get('/api/health', async (req, res) => {
+    try { await mongoose.connection.db.admin().ping(); res.json({ ok: true, uptime: Math.round(process.uptime()) }); }
+    catch { res.status(503).json({ ok: false, error: 'base de données injoignable' }); }
+  });
+  // Erreurs vues par les navigateurs des clients et du personnel.
+  const clientErrLimit = limiter({ name: 'clienterr', windowMs: 10 * 60000, max: 10 });
+  app.post('/api/client-error', clientErrLimit, wrap(async (req, res) => {
+    await ErrorLog.create({ where: 'client', message: String(req.body?.message || '').slice(0, 300), stack: String(req.body?.stack || '').slice(0, 600), extra: String(req.body?.url || '').slice(0, 200) });
+    res.status(204).end();
+  }));
+  app.get('/api/errors', root, wrap(async (req, res) => res.json(await ErrorLog.find().sort({ at: -1 }).limit(100))));
 
   // ---------- Auth ----------
   app.post('/api/auth/login', loginLimit, wrap(async (req, res) => {
@@ -100,11 +119,52 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
       return bad(res, 'Identifiants incorrects', 401);
     }
     if (u.active === false) return bad(res, 'Ce compte est désactivé. Contactez l\'administrateur.', 403);
+    if (u.totpEnabled) {
+      if (!req.body.otp) return res.status(401).json({ error: 'Entrez le code à 6 chiffres de votre application d\'authentification', otpRequired: true });
+      const step = checkTotp(u.totpSecret, req.body.otp);
+      if (!step || step <= (u.totpLastStep || 0)) {
+        u.failedLogins = (u.failedLogins || 0) + 1;
+        if (u.failedLogins >= 5) { u.lockedUntil = new Date(Date.now() + 15 * 60000); u.failedLogins = 0; audit(req, 'compte.verrouillé', u.email); }
+        await u.save();
+        audit(req, 'connexion.échec (code 2FA)', u.email);
+        return res.status(401).json({ error: 'Code de double authentification incorrect', otpRequired: true });
+      }
+      u.totpLastStep = step;
+    }
     u.failedLogins = 0; u.lockedUntil = undefined; u.lastLoginAt = new Date();
     await u.save();
     req.user = { name: u.name, role: u.role };
     audit(req, 'connexion', u.email);
-    res.json({ token: signToken(u), user: { id: u.id, name: u.name, role: u.role, email: u.email } });
+    const token = signToken(u);
+    res.setHeader('Set-Cookie', sessionCookie(token, PROD));
+    // Le navigateur n'a jamais accès au jeton (cookie HttpOnly). Les outils/scripts peuvent le demander explicitement.
+    res.json({ user: { id: u.id, name: u.name, role: u.role, email: u.email, totp: !!u.totpEnabled }, ...(req.body.returnToken === true ? { token } : {}) });
+  }));
+
+  app.post('/api/auth/logout', (req, res) => { res.setHeader('Set-Cookie', clearCookie(PROD)); res.json({ ok: true }); });
+  app.get('/api/auth/me', staff, wrap(async (req, res) => { const u = await User.findById(req.user.id); res.json({ id: u.id, name: u.name, role: u.role, email: u.email, totp: !!u.totpEnabled }); }));
+
+  // Double authentification : activation par l'utilisateur (QR à scanner avec une application d'authentification).
+  app.post('/api/auth/2fa/setup', staff, wrap(async (req, res) => {
+    const u = await User.findById(req.user.id);
+    if (u.totpEnabled) return bad(res, 'La double authentification est déjà activée', 409);
+    u.totpSecret = newTotpSecret(); await u.save();
+    res.json({ secret: u.totpSecret, otpauth: otpauthUrl(u.totpSecret, u.email) });
+  }));
+  app.post('/api/auth/2fa/enable', staff, loginLimit, wrap(async (req, res) => {
+    const u = await User.findById(req.user.id);
+    const step = u.totpSecret && checkTotp(u.totpSecret, req.body?.code);
+    if (!step) return bad(res, 'Code incorrect. Vérifiez l\'heure de votre téléphone et réessayez.', 400);
+    u.totpEnabled = true; u.totpLastStep = step; await u.save();
+    audit(req, 'double authentification activée', u.email);
+    res.json({ ok: true });
+  }));
+  app.post('/api/auth/2fa/disable', staff, loginLimit, wrap(async (req, res) => {
+    const u = await User.findById(req.user.id);
+    if (!(await bcrypt.compare(String(req.body?.password || ''), u.passwordHash))) return bad(res, 'Mot de passe incorrect', 403);
+    u.totpEnabled = false; u.totpSecret = undefined; await u.save();
+    audit(req, 'double authentification désactivée', u.email);
+    res.json({ ok: true });
   }));
 
   // Changer son propre mot de passe : les autres appareils sont déconnectés.
@@ -119,7 +179,9 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     await u.save();
     kick(u.id);
     audit(req, 'mot de passe modifié', u.email);
-    res.json({ token: signToken(u) });
+    const token = signToken(u);
+    res.setHeader('Set-Cookie', sessionCookie(token, PROD));
+    res.json({ ok: true, ...(req.body?.returnToken === true ? { token } : {}) });
   }));
 
   // Journal des actions (gérant et super admin).
@@ -130,7 +192,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
 
   // ---------- Comptes du personnel (super admin uniquement) ----------
   const ROLES = ['cuisine', 'salle', 'gerant'];
-  const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, active: u.active !== false, createdAt: u.createdAt, locked: !!(u.lockedUntil && u.lockedUntil > new Date()), lastLoginAt: u.lastLoginAt });
+  const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, active: u.active !== false, createdAt: u.createdAt, locked: !!(u.lockedUntil && u.lockedUntil > new Date()), totp: !!u.totpEnabled, lastLoginAt: u.lastLoginAt });
   const emailOk = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
   app.get('/api/users', root, wrap(async (req, res) => res.json((await User.find().sort({ role: 1, name: 1 })).map(pub))));
@@ -153,7 +215,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     if (!validId(req.params.id)) return bad(res, 'Compte introuvable', 404);
     const u = await User.findById(req.params.id);
     if (!u) return bad(res, 'Compte introuvable', 404);
-    const { name, role, active, password, unlock } = req.body || {};
+    const { name, role, active, password, unlock, reset2fa } = req.body || {};
     if (u.role === 'superadmin' && (role !== undefined || active === false)) return bad(res, 'Le compte super admin ne peut pas être modifié ainsi', 409);
     if (name !== undefined) { if (!String(name).trim()) return bad(res, 'Le nom est requis'); u.name = String(name).trim(); }
     if (role !== undefined) { if (!ROLES.includes(role)) return bad(res, 'Poste invalide'); u.role = role; }
@@ -161,6 +223,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     let revoke = (role !== undefined && role !== u.role) || active === false;
     if (password !== undefined && password !== '') { const problem = passwordProblem(password, u.email); if (problem) return bad(res, problem); u.passwordHash = await bcrypt.hash(String(password), 11); revoke = true; }
     if (unlock) { u.lockedUntil = undefined; u.failedLogins = 0; }
+    if (reset2fa) { u.totpEnabled = false; u.totpSecret = undefined; revoke = true; }
     if (revoke) u.tokenVersion = (u.tokenVersion || 0) + 1;
     await u.save();
     if (revoke) kick(u.id);
@@ -256,24 +319,29 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
       total += unit * qty;
       lines.push({ dish: d._id, name: d.name, price: unit, qty, options: picked, note: String(i.note || '').slice(0, 200), photo: d.photo, station: d.station });
     }
+    // Client déjà vu à cette table (commande acceptée il y a moins de 3 h, non encaissée) : envoi direct en cuisine.
+    // Sinon, un serveur confirme d'abord que la personne est bien à la table : un code de table photographié ne suffit plus.
+    let status = 'new';
+    if (requireConfirmation() && !(await Order.exists({ table: tableNo, phone: cleanPhone, paid: false, status: { $in: ['new', 'preparing', 'ready', 'served'] }, createdAt: { $gte: new Date(Date.now() - 3 * 3600 * 1000) } }))) status = 'pending';
     const order = await Order.create({
-      number: await nextOrderNumber(), table: tableNo, customerName: String(customerName).trim().slice(0, 60),
+      status, number: await nextOrderNumber(), table: tableNo, customerName: String(customerName).trim().slice(0, 60),
       phone: String(phone).trim().slice(0, 30), items: lines, note: String(note || '').slice(0, 300), total
     });
-    emit('order:new', clean(order));
-    res.status(201).json(clean(order));
+    emit(status === 'pending' ? 'order:pending' : 'order:new', clean(order));
+    res.status(201).json({ ...clean(order), accessKey: order.accessKey });
   }));
 
   // plusieurs commandes d'un coup (« Mon espace » du client)
   app.post('/api/orders/batch', wrap(async (req, res) => {
-    const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).filter(validId).slice(0, 30);
-    res.json((await Order.find({ _id: { $in: ids } }).sort({ createdAt: -1 })).map(clean));
+    const refs = (Array.isArray(req.body?.items) ? req.body.items : []).filter(x => x && validId(x.id)).slice(0, 30);
+    const found = await Order.find({ _id: { $in: refs.map(x => x.id) } }).sort({ createdAt: -1 });
+    res.json(found.filter(o => keyOk(o, refs.find(x => x.id === o.id)?.k)).map(clean));
   }));
 
   app.get('/api/orders/:id', wrap(async (req, res) => {
     if (!validId(req.params.id)) return bad(res, 'Commande introuvable', 404);
     const o = await Order.findById(req.params.id);
-    if (!o) return bad(res, 'Commande introuvable', 404);
+    if (!keyOk(o, req.query.k)) return bad(res, 'Commande introuvable', 404);
     res.json(clean(o));
   }));
 
@@ -281,7 +349,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
   app.post('/api/orders/lookup', cancelLimit, wrap(async (req, res) => {
     const { table, phone } = req.body || {};
     const since = new Date(Date.now() - 6 * 3600 * 1000);
-    const orders = await Order.find({ table: Number(table), phone: String(phone || '').trim(), createdAt: { $gte: since }, status: { $ne: 'cancelled' } }).sort({ createdAt: 1 });
+    const orders = await Order.find({ table: Number(table), phone: String(phone || '').trim(), createdAt: { $gte: since }, status: { $nin: ['cancelled', 'pending'] } }).sort({ createdAt: 1 });
     res.json(orders.map(clean));
   }));
 
@@ -311,6 +379,22 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     res.json(o);
   }));
 
+  // Un serveur confirme qu'il a vu le client à sa table : la commande part en cuisine. (Refuser = annuler.)
+  app.patch('/api/orders/:id/confirm', staff, wrap(async (req, res) => {
+    if (!validId(req.params.id)) return bad(res, 'Commande introuvable', 404);
+    if (req.user.role === 'cuisine') return bad(res, 'Seuls la salle et le gérant confirment', 403);
+    const o = await Order.findById(req.params.id);
+    if (!o) return bad(res, 'Commande introuvable', 404);
+    if (o.status !== 'pending') return bad(res, 'Cette commande n\'attend pas de confirmation', 409);
+    o.status = 'new';
+    await o.save();
+    audit(req, 'commande confirmée', `n°${o.number} table ${o.table}`);
+    emit('order:new', clean(o));
+    emit('order:updated', o);
+    emit('order:updated', clean(o), `order:${o.id}`);
+    res.json(o);
+  }));
+
   // Annulation : le client le peut tant que la cuisine n'a pas commencé (nom + téléphone requis),
   // le personnel jusqu'au service, avec un motif.
   app.patch('/api/orders/:id/cancel', cancelLimit, wrap(async (req, res) => {
@@ -325,8 +409,8 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
       if (!p) return bad(res, 'Session expirée', 401);
       by = p.name || p.role;
     } else {
-      if (String(req.body?.phone || '').trim() !== o.phone) return bad(res, 'Téléphone incorrect', 403);
-      if (o.status !== 'new') return bad(res, 'La cuisine a déjà commencé : demandez à un serveur', 409);
+      if (!keyOk(o, req.body?.key)) return bad(res, 'Commande introuvable', 404);
+      if (o.status !== 'new' && o.status !== 'pending') return bad(res, 'La cuisine a déjà commencé : demandez à un serveur', 409);
     }
     o.status = 'cancelled';
     o.cancelledBy = by;
@@ -363,7 +447,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
 
   // ---------- Salle, QR, stats ----------
   app.get('/api/floor', staff, wrap(async (req, res) => {
-    const [orders, calls] = await Promise.all([Order.find({ status: { $in: ['new', 'preparing', 'ready'] } }), Call.find({ resolved: false })]);
+    const [orders, calls] = await Promise.all([Order.find({ status: { $in: ['pending', 'new', 'preparing', 'ready'] } }), Call.find({ resolved: false })]);
     const eating = await Order.find({ status: 'served', paid: false, updatedAt: { $gte: new Date(Date.now() - 90 * 60000) } });
     const tables = [];
     for (let n = 1; n <= TABLE_COUNT; n++) {
@@ -371,6 +455,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
       const c = calls.filter(x => x.table === n);
       let state = 'libre';
       if (c.length) state = 'appel';
+      else if (o.some(x => x.status === 'pending')) state = 'confirm';
       else if (o.some(x => x.status === 'ready')) state = 'servir';
       else if (o.length) state = 'prep';
       else if (eating.some(x => x.table === n)) state = 'mange';
@@ -393,7 +478,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
 
   // Encaissement à la table (espèces, Mobile Money, carte) : le personnel enregistre le règlement.
   const METHODS = ['cash', 'momo', 'card'];
-  const unpaid = (n) => Order.find({ table: n, status: { $ne: 'cancelled' }, paid: false, createdAt: { $gte: new Date(Date.now() - 12 * 3600 * 1000) } }).sort({ createdAt: 1 });
+  const unpaid = (n) => Order.find({ table: n, status: { $nin: ['cancelled', 'pending'] }, paid: false, createdAt: { $gte: new Date(Date.now() - 12 * 3600 * 1000) } }).sort({ createdAt: 1 });
   app.get('/api/tables/:n/bill', staff, wrap(async (req, res) => {
     const n = Number(req.params.n);
     if (!Number.isInteger(n) || n < 1 || n > TABLE_COUNT) return bad(res, 'Table invalide');
@@ -426,7 +511,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
 
   app.get('/api/stats', manager, wrap(async (req, res) => {
     const since = new Date(); since.setHours(0, 0, 0, 0);
-    const orders = await Order.find({ createdAt: { $gte: since }, status: { $ne: 'cancelled' } });
+    const orders = await Order.find({ createdAt: { $gte: since }, status: { $nin: ['cancelled', 'pending'] } });
     const total = orders.reduce((s, o) => s + o.total, 0);
     const prepTimes = orders.filter(o => o.times?.ready).map(o => (o.times.ready - o.createdAt) / 60000);
     const avgPrep = prepTimes.length ? prepTimes.reduce((a, b) => a + b, 0) / prepTimes.length : 0;
@@ -445,7 +530,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
   app.get('/api/reports', manager, wrap(async (req, res) => {
     const [from, to] = range(req.query);
     const all = await Order.find({ createdAt: { $gte: from, $lt: to } }).sort({ createdAt: 1 });
-    const ok = all.filter(o => o.status !== 'cancelled');
+    const ok = all.filter(o => o.status !== 'cancelled' && o.status !== 'pending');
     const days = {}, dishes = {}, hours = Array(24).fill(0);
     for (let d = new Date(from); d < to; d.setDate(d.getDate() + 1)) days[ymd(d)] = { date: ymd(d), orders: 0, revenue: 0 };
     for (const o of ok) {
@@ -460,7 +545,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     res.json({
       byMethod,
       from: ymd(from), to: ymd(new Date(to.getTime() - 86400000)),
-      orders: ok.length, cancelled: all.length - ok.length, revenue, basket: ok.length ? Math.round(revenue / ok.length) : 0,
+      orders: ok.length, cancelled: all.filter(o => o.status === 'cancelled').length, revenue, basket: ok.length ? Math.round(revenue / ok.length) : 0,
       days: Object.values(days).sort((a, b) => a.date.localeCompare(b.date)),
       dishes: Object.values(dishes).sort((a, b) => b.qty - a.qty),
       hours
@@ -484,6 +569,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
   app.use((err, req, res, next) => {
     if (err.name === 'ValidationError' || err.name === 'CastError') return bad(res, err.message);
     console.error(err);
+    recordError('serveur', err, `${req.method} ${req.path}`);
     res.status(500).json({ error: 'Erreur serveur' });
   });
   return app;

@@ -6,7 +6,8 @@ const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; 
 export function Provider({ children }) {
   const [customer, setCustomer] = useState(() => load('customer', { name: '', phone: '', table: '' }));
   const [cart, setCart] = useState(() => load('cart', []));
-  const [orders, setOrders] = useState(() => load('myOrders', []));
+  // Commandes du client : { id, key } — la clé secrète donne seule accès au suivi de la commande.
+  const [orders, setOrders] = useState(() => load('myOrders', []).filter(x => x && typeof x === 'object' && x.id && x.key));
   useEffect(() => localStorage.setItem('customer', JSON.stringify(customer)), [customer]);
   useEffect(() => localStorage.setItem('cart', JSON.stringify(cart)), [cart]);
   useEffect(() => localStorage.setItem('myOrders', JSON.stringify(orders)), [orders]);
@@ -30,7 +31,7 @@ export function Provider({ children }) {
   const total = cart.reduce((s, l) => s + l.price * l.qty, 0);
   const count = cart.reduce((s, l) => s + l.qty, 0);
   const leave = () => { setCustomer({ name: '', phone: '', table: '' }); setCart([]); setOrders([]); };
-  const rememberOrder = (o) => setOrders(a => [o._id, ...a.filter(x => x !== o._id)].slice(0, 20));
+  const rememberOrder = (o) => setOrders(a => [{ id: o._id, key: o.accessKey }, ...a.filter(x => x.id !== o._id)].slice(0, 20));
   return <Ctx.Provider value={{ customer, setCustomer, cart, setCart, qty, add, dec, remove, total, count, orders, rememberOrder, leave }}>{children}</Ctx.Provider>;
 }
 export const useStore = () => useContext(Ctx);

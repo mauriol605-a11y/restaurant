@@ -4,7 +4,7 @@ import { useLive } from '../useLive.js';
 import { StaffShell, mins } from './Staff.jsx';
 import { Icon } from '../components.jsx';
 
-const LBL = { libre: 'Libre', prep: 'En cuisine', servir: 'À servir', appel: 'Appel', mange: 'Repas' };
+const LBL = { libre: 'Libre', confirm: 'À confirmer', prep: 'En cuisine', servir: 'À servir', appel: 'Appel', mange: 'Repas' };
 
 export default function Floor() {
   const [tables, setTables] = useState([]);
@@ -15,13 +15,12 @@ export default function Floor() {
   const [bill, setBill] = useState(null);
   const load = useCallback(async () => {
     try {
-      const [t, o, c] = await Promise.all([api('/floor', { auth: true }), api('/orders?status=new,preparing,ready', { auth: true }), api('/calls', { auth: true })]);
+      const [t, o, c] = await Promise.all([api('/floor', { auth: true }), api('/orders?status=pending,new,preparing,ready', { auth: true }), api('/calls', { auth: true })]);
       setTables(t); setOrders(o); setCalls(c);
     } catch (e) { setErr(e.message); }
   }, []);
   useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
-  const token = JSON.parse(localStorage.getItem('staff') || '{}').token;
-  useLive({ token }, { connect: load, 'order:new': load, 'order:updated': load, 'call:new': load, 'call:updated': load });
+  useLive({ staff: true }, { connect: load, 'order:new': load, 'order:pending': load, 'order:updated': load, 'call:new': load, 'call:updated': load });
 
   const serve = async (o) => { try { await api(`/orders/${o._id}/status`, { method: 'PATCH', body: { status: 'served' }, auth: true }); load(); } catch (e) { setErr(e.message); } };
   const cancel = async (o) => {
@@ -36,12 +35,15 @@ export default function Floor() {
     try { await api(`/tables/${sel}/pay`, { method: 'POST', body: { method }, auth: true }); load(); }
     catch (e) { if (/pas encore servis/.test(e.message) && confirm(e.message)) { try { await api(`/tables/${sel}/pay`, { method: 'POST', body: { method, force: true }, auth: true }); load(); } catch (e2) { setErr(e2.message); } } else setErr(e.message); }
   };
+  const confirmOrder = async (o) => { try { await api(`/orders/${o._id}/confirm`, { method: 'PATCH', auth: true }); load(); } catch (e) { setErr(e.message); } };
   const resolve = async (c) => { try { await api(`/calls/${c._id}/resolve`, { method: 'PATCH', auth: true }); load(); } catch (e) { setErr(e.message); } };
 
   const selOrders = orders.filter(o => o.table === sel);
   const selCalls = calls.filter(c => c.table === sel);
   const ready = orders.filter(o => o.status === 'ready');
-  const todo = [...ready.map(o => ({ k: 'o' + o._id, t: `Servir la table ${o.table}`, sub: `prête depuis ${Math.max(1, Math.floor(mins(o.times?.ready || o.updatedAt) / 60))} min`, ok: true, table: o.table })),
+  const pending = orders.filter(o => o.status === 'pending');
+  const todo = [...pending.map(o => ({ k: 'p' + o._id, t: `Table ${o.table} : confirmer la commande`, sub: `${o.customerName} · ${mins(o.createdAt) < 60 ? 'à l\'instant' : Math.floor(mins(o.createdAt) / 60) + ' min'}`, ok: false, table: o.table })),
+    ...ready.map(o => ({ k: 'o' + o._id, t: `Servir la table ${o.table}`, sub: `prête depuis ${Math.max(1, Math.floor(mins(o.times?.ready || o.updatedAt) / 60))} min`, ok: true, table: o.table })),
     ...calls.map(c => ({ k: 'c' + c._id, t: c.type === 'bill' ? `Table ${c.table} demande l'addition` : `Table ${c.table} appelle un serveur`, sub: c.customerName || '', ok: false, table: c.table }))];
 
   return (
@@ -74,10 +76,11 @@ export default function Floor() {
               {!selOrders.length && !selCalls.length && <div className="mute">Rien en cours sur cette table.</div>}
               {selOrders.map(o => (
                 <div key={o._id} className="col" style={{ gap: 10, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
-                  <div className="row"><b className="grow">{o.customerName} · n° {o.number}</b><span className="pill">{{ new: 'Reçue', preparing: 'En préparation', ready: 'Prête' }[o.status]}</span></div>
+                  <div className="row"><b className="grow">{o.customerName} · n° {o.number}</b><span className="pill">{{ pending: 'À confirmer', new: 'Reçue', preparing: 'En préparation', ready: 'Prête' }[o.status]}</span></div>
                   {o.items.map((l, i) => <div key={i} className="row" style={{ fontSize: 14.5, fontWeight: 600 }}><div className="tile" style={{ width: 40, height: 40, borderRadius: 10 }}><img src={l.photo} alt="" /></div><span className="grow">{l.qty} × {l.name}{l.options?.length > 0 && <small className="mute"> · {l.options.map(p => p.label).join(', ')}</small>}</span><span className="mute">{fcfa(l.price * l.qty)}</span></div>)}
                   {o.note && <div style={{ background: '#FFEFD8', color: 'var(--amber)', borderRadius: 12, padding: '10px 12px', fontSize: 13.5, fontWeight: 700 }}>{o.note}</div>}
-                  <button className="btn sm" disabled={o.status !== 'ready'} onClick={() => serve(o)} style={{ width: '100%' }}>{o.status === 'ready' ? 'Marquer servie' : 'En attente de la cuisine'}</button>
+                  {o.status === 'pending' && <div className="paybox"><span style={{ fontSize: 13.5, fontWeight: 600 }}>Cette personne est-elle bien à la table {o.table} ?</span><div className="row" style={{ gap: 8 }}><button className="pay-btn" onClick={() => confirmOrder(o)}>Oui, confirmer</button><button className="pay-btn" style={{ background: 'var(--pink)' }} onClick={() => cancel(o)}>Non, refuser</button></div></div>}
+                  {o.status !== 'pending' && <button className="btn sm" disabled={o.status !== 'ready'} onClick={() => serve(o)} style={{ width: '100%' }}>{o.status === 'ready' ? 'Marquer servie' : 'En attente de la cuisine'}</button>}
                   <button className="link-danger" onClick={() => cancel(o)}>Annuler cette commande</button>
                 </div>))}
               {bill && bill.total > 0 && <div className="paybox">
@@ -92,5 +95,6 @@ export default function Floor() {
     </StaffShell>
   );
 }
+
 
 

@@ -13,6 +13,8 @@ export function jwtSecret() {
 }
 
 export const requireTableCode = () => process.env.REQUIRE_TABLE_CODE !== 'false';
+// Une commande d'un client que le restaurant ne connaît pas encore à cette table attend la validation d'un serveur.
+export const requireConfirmation = () => process.env.REQUIRE_CONFIRMATION !== 'false';
 export const retentionDays = () => Number(process.env.RETENTION_DAYS || 30);
 export const corsOrigins = () => (process.env.CORS_ORIGIN || '').split(',').map(s => s.trim()).filter(Boolean);
 
@@ -27,21 +29,40 @@ export function sameCode(a, b) {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
-// Limiteur de débit en mémoire (suffisant pour un seul serveur).
-export function limiter({ windowMs, max, message = 'Trop de tentatives, réessayez dans quelques minutes.', key = (req) => req.ip }) {
-  const hits = new Map();
-  const timer = setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (v.reset < now) hits.delete(k); }, windowMs).unref();
-  void timer;
-  const mw = (req, res, next) => {
+// Limiteur de débit stocké en base (MongoDB) : les compteurs survivent aux redémarrages et sont partagés
+// entre plusieurs serveurs. Si la base est injoignable, il retombe sur la mémoire du processus.
+import { RateHit } from './models.js';
+const fallback = new Map();
+async function bump(id, windowMs) {
+  const bucket = Math.floor(Date.now() / windowMs);
+  const k = `${id}:${bucket}`, expireAt = new Date((bucket + 1) * windowMs + 60000);
+  try {
+    const r = await RateHit.findOneAndUpdate({ _id: k }, { $inc: { n: 1 }, $setOnInsert: { expireAt } }, { upsert: true, returnDocument: 'after' });
+    return { n: r.n, reset: (bucket + 1) * windowMs };
+  } catch {
+    const e = fallback.get(k) || { n: 0, reset: (bucket + 1) * windowMs };
+    e.n++; fallback.set(k, e);
+    if (fallback.size > 5000) fallback.clear();
+    return e;
+  }
+}
+async function peek(id, windowMs) {
+  const bucket = Math.floor(Date.now() / windowMs);
+  const k = `${id}:${bucket}`;
+  try { return (await RateHit.findById(k).lean())?.n || 0; } catch { return fallback.get(k)?.n || 0; }
+}
+
+export function limiter({ name = 'rl', windowMs, max, message = 'Trop de tentatives, réessayez dans quelques minutes.', key = (req) => req.ip }) {
+  const mw = async (req, res, next) => {
     if (process.env.RATE_LIMIT_OFF === 'true') return next();
-    const k = key(req), now = Date.now();
-    let e = hits.get(k);
-    if (!e || e.reset < now) { e = { n: 0, reset: now + windowMs }; hits.set(k, e); }
-    if (++e.n > max) { res.setHeader('Retry-After', Math.ceil((e.reset - now) / 1000)); return res.status(429).json({ error: message }); }
-    next();
+    try {
+      const e = await bump(`${name}:${key(req)}`, windowMs);
+      if (e.n > max) { res.setHeader('Retry-After', Math.max(1, Math.ceil((e.reset - Date.now()) / 1000))); return res.status(429).json({ error: message }); }
+      next();
+    } catch (err) { next(err); }
   };
   // compte une tentative sans bloquer (pour les échecs seulement)
-  mw.count = (req) => { const k = key(req), now = Date.now(); let e = hits.get(k); if (!e || e.reset < now) { e = { n: 0, reset: now + windowMs }; hits.set(k, e); } e.n++; return e.n; };
-  mw.blocked = (req) => { const e = hits.get(key(req)); return !!e && e.reset > Date.now() && e.n > max; };
+  mw.count = (req) => bump(`${name}:${key(req)}`, windowMs).then(e => e.n);
+  mw.blocked = async (req) => (await peek(`${name}:${key(req)}`, windowMs)) > max;
   return mw;
 }

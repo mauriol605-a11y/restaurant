@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import crypto from 'node:crypto';
 const { Schema, model } = mongoose;
 
 const userSchema = new Schema({
@@ -8,6 +9,9 @@ const userSchema = new Schema({
   role: { type: String, enum: ['cuisine', 'salle', 'gerant', 'superadmin'], required: true },
   active: { type: Boolean, default: true },
   tokenVersion: { type: Number, default: 0 },
+  totpSecret: String,
+  totpEnabled: { type: Boolean, default: false },
+  totpLastStep: { type: Number, default: 0 },
   failedLogins: { type: Number, default: 0 },
   lockedUntil: Date,
   lastLoginAt: Date
@@ -29,6 +33,8 @@ const dishSchema = new Schema({
 
 const orderSchema = new Schema({
   number: { type: Number, required: true, unique: true },
+  // Clé secrète remise au client à la commande : elle seule donne accès à la commande en ligne.
+  accessKey: { type: String, default: () => crypto.randomBytes(16).toString('base64url') },
   table: { type: Number, required: true, min: 1 },
   customerName: { type: String, required: true, trim: true },
   phone: { type: String, required: true, trim: true },
@@ -44,7 +50,7 @@ const orderSchema = new Schema({
   }],
   note: { type: String, default: '' },
   total: { type: Number, required: true },
-  status: { type: String, enum: ['new', 'preparing', 'ready', 'served', 'cancelled'], default: 'new' },
+  status: { type: String, enum: ['pending', 'new', 'preparing', 'ready', 'served', 'cancelled'], default: 'new' },
   paid: { type: Boolean, default: false },
   payMethod: { type: String, enum: ['', 'cash', 'momo', 'card'], default: '' },
   paidAt: Date,
@@ -72,6 +78,12 @@ const auditSchema = new Schema({
   actor: String, role: String, action: { type: String, required: true }, detail: { type: String, default: '' }, ip: String
 });
 
+// Compteurs des limites de débit : partagés entre serveurs, effacés automatiquement.
+const rateSchema = new Schema({ _id: String, n: { type: Number, default: 0 }, expireAt: { type: Date, expires: 0 } });
+
+// Erreurs du serveur et des navigateurs (conservées 30 jours).
+const errorSchema = new Schema({ at: { type: Date, default: Date.now, expires: 30 * 86400 }, where: String, message: String, stack: String, extra: String });
+
 const counterSchema = new Schema({ _id: String, seq: { type: Number, default: 0 } });
 
 export const User = model('User', userSchema);
@@ -79,6 +91,8 @@ export const Dish = model('Dish', dishSchema);
 export const Order = model('Order', orderSchema);
 export const Call = model('Call', callSchema);
 export const Audit = model('Audit', auditSchema);
+export const RateHit = model('RateHit', rateSchema);
+export const ErrorLog = model('ErrorLog', errorSchema);
 export const Counter = model('Counter', counterSchema);
 
 export async function nextOrderNumber() {

@@ -8,7 +8,7 @@ export function Back({ to, label = 'Retour', variant = '' }) {
   return <button type="button" className={'back ' + variant} onClick={() => nav(to)} aria-label={label}><Icon name="left" size={18} /><span className="bl">{label}</span></button>;
 }
 
-export const STATUS = { new: 'Reçue', preparing: 'En préparation', ready: 'Prête', served: 'Servie', cancelled: 'Annulée' };
+export const STATUS = { pending: 'À confirmer', new: 'Reçue', preparing: 'En préparation', ready: 'Prête', served: 'Servie', cancelled: 'Annulée' };
 export const StatusPill = ({ status }) => <span className={'st ' + status}>{STATUS[status]}</span>;
 
 export const hhmm = (d) => new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });

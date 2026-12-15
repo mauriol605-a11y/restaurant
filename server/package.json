@@ -9,7 +9,10 @@
     "seed": "node src/seed.js",
     "superadmin:reset": "node src/seed.js --reset-superadmin",
     "qr": "node src/qr.js",
-    "test": "node --test --test-concurrency=1 test/"
+    "test": "node --test --test-concurrency=1 test/",
+    "backup": "node src/backup.js backup",
+    "backup:verify": "node src/backup.js verify",
+    "restore": "node src/backup.js restore"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

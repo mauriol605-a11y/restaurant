@@ -9,17 +9,18 @@ import { askNotify, canNotify, notifyReady } from '../alerts.js';
 
 // « Mon espace » : le tableau de bord du client à sa table.
 export default function Espace() {
-  const { customer, orders: ids, leave } = useStore();
+  const { customer, orders: refs, leave } = useStore();
   const nav = useNavigate();
   const { state } = useLocation();
   const [orders, setOrders] = useState(null);
   const [sent, setSent] = useState('');
   const [err, setErr] = useState('');
-  const load = useCallback(() => ids.length ? api('/orders/batch', { method: 'POST', body: { ids } }).then(setOrders).catch(e => setErr(e.message)) : setOrders([]), [ids.join(',')]); // eslint-disable-line
+  const keyOf = (id) => refs.find(r => r.id === id)?.key || '';
+  const load = useCallback(() => refs.length ? api('/orders/batch', { method: 'POST', body: { items: refs.map(r => ({ id: r.id, k: r.key })) } }).then(setOrders).catch(e => setErr(e.message)) : setOrders([]), [refs.map(r => r.id).join(',')]); // eslint-disable-line
   useEffect(() => { load(); }, [load]);
   const [readyMsg, setReadyMsg] = useState(null);
   const [askable, setAskable] = useState(canNotify());
-  useLive({ orderIds: ids }, { 'order:updated': (o) => {
+  useLive({ orderKeys: refs.map(r => ({ id: r.id, k: r.key })) }, { 'order:updated': (o) => {
     setOrders(a => { const prev = (a || []).find(x => x._id === o._id); if (prev && prev.status !== 'ready' && o.status === 'ready') { notifyReady(o); setReadyMsg(o); } return (a || []).map(x => x._id === o._id ? o : x); });
   }, connect: load });
   if (!customer.name) return <Navigate to="/" replace />;
@@ -28,6 +29,7 @@ export default function Espace() {
   const list = orders || [];
   const total = list.filter(o => o.status !== 'cancelled').reduce((s, o) => s + o.total, 0);
   const active = list.filter(o => o.status !== 'served' && o.status !== 'cancelled').length;
+  const waiting = list.filter(o => o.status === 'pending');
   const quit = () => { if (confirm('Quitter la table ? Votre panier et vos commandes seront effacés de cet appareil.')) { leave(); nav('/', { replace: true }); } };
 
   return (
@@ -44,9 +46,10 @@ export default function Espace() {
         </div>
       </div>
       <div className="page" style={{ paddingTop: 18 }}>
-        {state?.justSent && <div className="ok" role="status">Commande n° {state.justSent} envoyée en cuisine. Vous suivez son avancement ici en direct.</div>}
+        {state?.justSent && !waiting.length && <div className="ok" role="status">Commande n° {state.justSent} envoyée en cuisine. Vous suivez son avancement ici en direct.</div>}
+        {waiting.length > 0 && <div className="ok" role="status">Un serveur passe à votre table pour confirmer votre commande n° {waiting.map(o => o.number).join(', ')}. Elle part en cuisine juste après.</div>}
         {readyMsg && <div className="ok ready-banner" role="alert"><b>Votre plat est prêt !</b> Commande n° {readyMsg.number} : un serveur arrive à votre table.</div>}
-        {askable && ids.length > 0 && <button className="btn soft sm" onClick={async () => { await askNotify(); setAskable(false); }}><Icon name="bell" size={18} /> Me prévenir quand mon plat est prêt</button>}
+        {askable && refs.length > 0 && <button className="btn soft sm" onClick={async () => { await askNotify(); setAskable(false); }}><Icon name="bell" size={18} /> Me prévenir quand mon plat est prêt</button>}
         {err && <div className="err" role="alert">{err}</div>}
         {sent && <div className="ok" role="status">{sent === 'bill' ? 'Addition demandée : un serveur arrive.' : 'Un serveur arrive à votre table.'}</div>}
         <div className="sec-title"><h2 className="h">Mes commandes</h2><Link to="/carte" className="pill-btn"><Icon name="plus" size={18} stroke={2.6} />Commander</Link></div>
@@ -54,7 +57,7 @@ export default function Espace() {
         {orders && !list.length && <div className="card mute" style={{ textAlign: 'center', padding: 28 }}>Vous n'avez pas encore commandé.<div style={{ marginTop: 12 }}><Link to="/carte" className="btn soft sm auto" style={{ display: 'inline-flex' }}>Voir la carte</Link></div></div>}
         <div className="col" style={{ gap: 12 }}>
           {list.map(o => (
-            <Link key={o._id} to={`/suivi/${o._id}`} className={'ord ' + o.status}>
+            <Link key={o._id} to={`/suivi/${o._id}?k=${keyOf(o._id)}`} className={'ord ' + o.status}>
               <div className="row"><b className="grow">Commande n° {o.number} · {hhmm(o.createdAt)}</b><StatusPill status={o.status} /></div>
               <div className="row" style={{ gap: 6 }}>{o.items.slice(0, 5).map((l, i) => <span key={i} className="tile" style={{ width: 44, height: 44, borderRadius: 12 }}><img src={l.photo} alt="" /></span>)}<span className="mute grow" style={{ fontSize: 13.5, marginLeft: 6 }}>{o.items.reduce((s, l) => s + l.qty, 0)} article(s)</span><b>{fcfa(o.total)}</b></div>
             </Link>))}

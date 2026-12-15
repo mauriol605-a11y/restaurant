@@ -16,13 +16,24 @@
 6. Dans « La carte », remplacez les photos d'illustration par les vraies photos de Ci Gusta.
 7. Supprimez les commandes de test (voir plus bas) avant l'ouverture.
 
-## Sauvegardes (indispensable)
-`./scripts/backup.sh` crée une sauvegarde compressée dans `sauvegardes/`. Programmez-la chaque nuit avec `cron` (commande en tête du script) et copiez-la régulièrement hors du serveur. La restauration est décrite dans le script.
+## Sauvegardes (automatiques)
+- Une sauvegarde **quotidienne** est faite par le site lui-même dans `sauvegardes/` (volume Docker `backups`), 30 jours conservés. À chaque sauvegarde, elle est **restaurée dans une base temporaire et comparée** : si quelque chose ne va pas, une alerte part (voir `ALERT_WEBHOOK_URL`).
+- Mettez `BACKUP_PASSPHRASE` dans `.env` : les fichiers sont alors chiffrés (ils contiennent des données clients). **Gardez cette phrase ailleurs aussi : sans elle, aucune restauration.**
+- Copiez régulièrement le dossier hors du serveur (ex. `docker compose cp app:/app/sauvegardes ./copie` puis vers un autre disque ou un stockage en ligne).
+- Commandes manuelles : `docker compose exec app node server/src/backup.js backup`, `… verify <fichier>`, `… restore <fichier> --replace`.
+
+## Surveillance
+- Créez un moniteur gratuit (UptimeRobot, Better Stack…) sur `https://votre-domaine/api/health` : il répond 200 si le site et la base fonctionnent, 503 sinon.
+- `ALERT_WEBHOOK_URL` : une adresse Slack/Discord/Mattermost reçoit un message à chaque erreur serveur ou échec de sauvegarde.
+- Le super admin voit les erreurs (serveur et navigateurs) dans « Journal des actions » → « Erreurs du site ».
+- Contrôle de sécurité : `node scripts/security-check.mjs https://votre-domaine` (voir SECURITY.md).
 
 ## Sécurité — ce qui est déjà en place
 - Le serveur **refuse de démarrer** en production sans `JWT_SECRET` solide.
-- Code de table obligatoire pour commander ou appeler un serveur ; essais limités.
-- Limites de débit sur la connexion, les commandes, les appels et les annulations.
+- Code de table obligatoire pour commander ou appeler un serveur ; essais limités. **Un client inconnu à la table doit être confirmé par un serveur** (écran Salle) avant que sa commande parte en cuisine.
+- Limites de débit sur la connexion, les commandes, les appels et les annulations, **stockées en base** (partagées entre serveurs, conservées après redémarrage).
+- Session du personnel en cookie HttpOnly/SameSite/Secure + double authentification (TOTP) activable dans « Mon compte ».
+- Chaque commande a une clé secrète : un lien de suivi ne peut pas être deviné.
 - Téléphones des clients jamais renvoyés au public, effacés après `RETENTION_DAYS` jours.
 - En-têtes de sécurité (CSP, HSTS), corps de requête limités.
 - Comptes du personnel : verrouillage 15 min après 5 échecs (déblocage par le super admin), mot de passe de 10 caractères minimum, changement de mot de passe par chacun (« Mon mot de passe »).
@@ -31,10 +42,9 @@
 - Dépendances vérifiées avec `npm audit` : aucune faille connue au moment de la livraison. Relancez `npm audit` avant chaque mise à jour.
 
 ## Sécurité — limites connues
-- Les limites de débit sont en mémoire : valables pour un seul serveur.
-- La session du personnel est conservée dans le navigateur (12 h). Pour des postes partagés, utilisez « Quitter » en fin de service.
-- Pas de double authentification.
-- Le code de table reste lisible sur la table : renouvelez-le (page « QR codes ») en cas d'abus.
+- La double authentification est **facultative** : activez-la au moins pour le gérant et le super admin.
+- Le site doit être servi en HTTPS depuis un seul domaine (le cookie de session est « Secure » et « SameSite=Strict »).
+- Aucun test d'intrusion externe n'a encore été fait : voir SECURITY.md.
 
 ## Avant l'ouverture : check-list
 - [ ] HTTPS actif, adresse publique dans les QR
@@ -43,7 +53,10 @@
 - [ ] Coordonnées de Ci Gusta confirmées (téléphone, adresse, horaires)
 - [ ] Autorisation d'utiliser le logo et la charte graphique
 - [ ] Texte « Vos informations » (`/confidentialite`) relu par le restaurant
-- [ ] Sauvegarde nocturne programmée et restauration testée une fois
+- [ ] `BACKUP_PASSPHRASE` défini et conservé hors du serveur ; première sauvegarde vérifiée (message « Sauvegarde vérifiée » dans les journaux)
+- [ ] Moniteur de disponibilité sur `/api/health` et `ALERT_WEBHOOK_URL` renseigné
+- [ ] Double authentification activée pour le gérant et le super admin
+- [ ] `node scripts/security-check.mjs https://votre-domaine` : tous les contrôles passent
 - [ ] Essai réel : un client scanne, commande, la cuisine reçoit, la salle encaisse
 
 ## Effacer les commandes de test

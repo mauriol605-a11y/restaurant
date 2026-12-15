@@ -12,11 +12,13 @@ export default function StaffLogin() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [err, setErr] = useState('');
+  const [otp, setOtp] = useState('');
+  const [needOtp, setNeedOtp] = useState(false);
   const [busy, setBusy] = useState(false);
   const submit = async (e) => {
     e.preventDefault(); setBusy(true); setErr('');
-    try { const r = await api('/auth/login', { method: 'POST', body: { email, password } }); setStaff(r); nav(home(r.user.role)); }
-    catch (e2) { setErr(e2.message); } finally { setBusy(false); }
+    try { const r = await api('/auth/login', { method: 'POST', body: { email, password, otp: otp || undefined } }); setStaff({ user: r.user }); nav(home(r.user.role)); }
+    catch (e2) { if (/code à 6 chiffres|double authentification/i.test(e2.message)) setNeedOtp(true); setErr(e2.message); } finally { setBusy(false); }
   };
   return (
     <div className="login">
@@ -28,6 +30,7 @@ export default function StaffLogin() {
         {s && <button type="button" className="btn soft" onClick={() => nav(home(s.user.role))}>Continuer en tant que {s.user.name}</button>}
         <label className="col" style={{ gap: 6 }}><span className="lbl">Adresse e-mail</span><input className="in" type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="username" required /></label>
         <label className="col" style={{ gap: 6 }}><span className="lbl">Mot de passe</span><input className="in" type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required /></label>
+        {needOtp && <label className="col" style={{ gap: 6 }}><span className="lbl">Code de double authentification</span><input className="in" value={otp} onChange={e => setOtp(e.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={7} placeholder="6 chiffres" autoFocus /></label>}
         {err && <div className="err" role="alert">{err}</div>}
         <button className="btn red" disabled={busy || !password || !email}>{busy ? 'Connexion…' : 'Ouvrir mon poste'}</button>
         <div className="mute" style={{ fontSize: 13 }}>Mot de passe perdu ? Demandez à votre administrateur de le réinitialiser.</div>

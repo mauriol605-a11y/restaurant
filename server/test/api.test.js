@@ -18,10 +18,11 @@ const api = async (method, path, body, token) => {
   const data = await r.json().catch(() => null);
   return { status: r.status, data };
 };
-const login = async (email, password = PW) => (await api('POST', '/api/auth/login', { email, password })).data?.token;
+const login = async (email, password = PW) => (await api('POST', '/api/auth/login', { email, password, returnToken: true })).data?.token;
 
 before(async () => {
   process.env.RATE_LIMIT_OFF = 'true';
+  process.env.REQUIRE_CONFIRMATION = 'false';
   process.env.SUPERADMIN_EMAIL = 'root@test.bj';
   process.env.SUPERADMIN_PASSWORD = PW;
   mongo = await MongoMemoryServer.create({ instance: { launchTimeout: 90000 } });
@@ -100,7 +101,7 @@ test('le prix est recalculé côté serveur et le personnel reçoit la commande 
   assert.equal(r.data.status, 'new');
   assert.equal((await got)._id, r.data._id);
   sock.close();
-  const batch = await api('POST', '/api/orders/batch', { ids: [r.data._id, 'pas-un-id'] });
+  const batch = await api('POST', '/api/orders/batch', { items: [{ id: r.data._id, k: r.data.accessKey }, { id: 'pas-un-id', k: 'x' }, { id: r.data._id, k: 'mauvaise-cle' }] });
   assert.equal(batch.data.length, 1);
 });
 
@@ -163,17 +164,18 @@ test('options de plat : choix obligatoire, supplément ajouté au prix', async (
   assert.equal(r.data.items[0].options.length, 2);
 });
 
-test('annulation : le client avant la cuisine avec son téléphone, le personnel ensuite', async () => {
+test('annulation : le client avant la cuisine avec sa clé, le personnel ensuite', async () => {
   const d = byName('Spaghetti');
   const mk = async () => (await api('POST', '/api/orders', { customerName: 'Ann', phone: '96111111', table: 6, items: [{ dishId: d._id, qty: 1 }] })).data;
   const a = await mk();
-  assert.equal((await api('PATCH', `/api/orders/${a._id}/cancel`, { phone: '00000000' })).status, 403);
-  const ok = await api('PATCH', `/api/orders/${a._id}/cancel`, { phone: '96111111' });
+  assert.equal((await api('PATCH', `/api/orders/${a._id}/cancel`, { key: 'mauvaise-cle' })).status, 404);
+  assert.equal((await api('PATCH', `/api/orders/${a._id}/cancel`, { phone: '96111111' })).status, 404, 'le téléphone seul ne suffit plus');
+  const ok = await api('PATCH', `/api/orders/${a._id}/cancel`, { key: a.accessKey });
   assert.equal(ok.status, 200); assert.equal(ok.data.status, 'cancelled');
-  assert.equal((await api('PATCH', `/api/orders/${a._id}/cancel`, { phone: '96111111' })).status, 409);
+  assert.equal((await api('PATCH', `/api/orders/${a._id}/cancel`, { key: a.accessKey })).status, 409);
   const b = await mk();
   await api('PATCH', `/api/orders/${b._id}/status`, { status: 'preparing' }, cuisineToken);
-  assert.equal((await api('PATCH', `/api/orders/${b._id}/cancel`, { phone: '96111111' })).status, 409);
+  assert.equal((await api('PATCH', `/api/orders/${b._id}/cancel`, { key: b.accessKey })).status, 409);
   const st = await api('PATCH', `/api/orders/${b._id}/cancel`, { reason: 'Plat épuisé' }, staffToken);
   assert.equal(st.status, 200); assert.equal(st.data.cancelReason, 'Plat épuisé');
   const lookup = (await api('POST', '/api/orders/lookup', { table: 6, phone: '96111111' })).data;
@@ -210,9 +212,11 @@ test('le téléphone des clients n\'est jamais renvoyé au public', async () => 
   const d = byName('Spaghetti');
   const o = (await api('POST', '/api/orders', { customerName: 'Priv', phone: '96222222', table: 10, items: [{ dishId: d._id, qty: 1 }] })).data;
   assert.equal(o.phone, undefined);
-  assert.equal((await api('GET', '/api/orders/' + o._id)).data.phone, undefined);
-  assert.equal((await api('POST', '/api/orders/batch', { ids: [o._id] })).data[0].phone, undefined);
-  assert.equal((await api('PATCH', `/api/orders/${o._id}/cancel`, { phone: '96222222' })).data.phone, undefined);
+  assert.equal((await api('GET', `/api/orders/${o._id}`)).status, 404, 'sans clé : introuvable');
+  assert.equal((await api('GET', `/api/orders/${o._id}?k=${o.accessKey}`)).data.phone, undefined);
+  assert.equal((await api('GET', `/api/orders/${o._id}?k=${o.accessKey}`)).data.accessKey, undefined, 'la clé ne ressort jamais');
+  assert.equal((await api('POST', '/api/orders/batch', { items: [{ id: o._id, k: o.accessKey }] })).data[0].phone, undefined);
+  assert.equal((await api('PATCH', `/api/orders/${o._id}/cancel`, { key: o.accessKey })).data.phone, undefined);
 });
 
 test('encaissement : la salle enregistre le paiement, pas la cuisine', async () => {
@@ -236,9 +240,9 @@ test('encaissement : la salle enregistre le paiement, pas la cuisine', async () 
 test('limiteur de débit, purge des téléphones et secret de production', async () => {
   const { limiter } = await import('../src/config.js');
   process.env.RATE_LIMIT_OFF = 'false';
-  const lim = limiter({ windowMs: 60000, max: 2 });
+  const lim = limiter({ name: 'unit' + Date.now(), windowMs: 60000, max: 2 });
   const codesSeen = [];
-  for (let i = 0; i < 4; i++) lim({ ip: '1.2.3.4' }, { setHeader() {}, status(c) { codesSeen.push(c); return { json() {} }; } }, () => codesSeen.push(200));
+  for (let i = 0; i < 4; i++) await lim({ ip: '1.2.3.4' }, { setHeader() {}, status(c) { codesSeen.push(c); return { json() {} }; } }, () => codesSeen.push(200));
   process.env.RATE_LIMIT_OFF = 'true';
   assert.deepEqual(codesSeen, [200, 200, 429, 429]);
   const { purgePersonalData } = await import('../src/privacy.js');
@@ -271,7 +275,7 @@ test('un compte désactivé ou dont le mot de passe change perd sa session immé
   await api('PATCH', `/api/users/${u.id}`, { active: true }, rootToken);
   assert.equal((await api('GET', '/api/orders', null, t2)).status, 401, 'le jeton d\'avant la révocation reste invalide');
   const t3 = await login('rev@test.bj');
-  const ch = await api('PATCH', '/api/auth/password', { current: PW, password: 'tout-nouveau-secret-9' }, t3);
+  const ch = await api('PATCH', '/api/auth/password', { current: PW, password: 'tout-nouveau-secret-9', returnToken: true }, t3);
   assert.equal(ch.status, 200);
   assert.equal((await api('GET', '/api/orders', null, t3)).status, 401, 'ancien jeton révoqué');
   assert.equal((await api('GET', '/api/orders', null, ch.data.token)).status, 200, 'le nouveau jeton fonctionne');
@@ -291,4 +295,102 @@ test('journal des actions : réservé au gérant, il garde les connexions et les
   const actions = log.map(l => l.action);
   assert.ok(actions.includes('connexion') && actions.includes('connexion.échec') && actions.includes('compte créé'));
   assert.ok(log.every(l => !JSON.stringify(l).includes(PW)), 'jamais de mot de passe dans le journal');
+});
+
+test('confirmation serveur : un client inconnu à la table attend, un client déjà vu passe direct', async () => {
+  process.env.REQUIRE_CONFIRMATION = 'true';
+  try {
+    const d = byName('Spaghetti');
+    const mk = async (phone) => (await api('POST', '/api/orders', { customerName: 'Conf', phone, table: 14, items: [{ dishId: d._id, qty: 1 }] })).data;
+    const a = await mk('97555555');
+    assert.equal(a.status, 'pending');
+    assert.equal((await api('GET', '/api/orders?status=new,preparing,ready', null, cuisineToken)).data.some(o => o._id === a._id), false, 'la cuisine ne voit pas une commande à confirmer');
+    assert.equal((await api('PATCH', `/api/orders/${a._id}/status`, { status: 'preparing' }, cuisineToken)).status, 409);
+    assert.equal((await api('PATCH', `/api/orders/${a._id}/confirm`, null, cuisineToken)).status, 403);
+    const c = await api('PATCH', `/api/orders/${a._id}/confirm`, null, staffToken);
+    assert.equal(c.status, 200); assert.equal(c.data.status, 'new');
+    assert.equal((await mk('97555555')).status, 'new', 'même client, même table : direct');
+    const other = await mk('97666666');
+    assert.equal(other.status, 'pending', 'autre téléphone sur la même table : à confirmer');
+    const refused = await api('PATCH', `/api/orders/${other._id}/cancel`, { reason: 'Personne à la table' }, staffToken);
+    assert.equal(refused.data.status, 'cancelled');
+    const stats = (await api('GET', '/api/stats', null, gerantToken)).data;
+    assert.ok(stats.orders >= 1);
+  } finally { process.env.REQUIRE_CONFIRMATION = 'false'; }
+});
+
+test('session par cookie HttpOnly : protégée contre les requêtes venues d\'un autre site', async () => {
+  const r = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'gerant@test.bj', password: PW }) });
+  const cookie = r.headers.get('set-cookie');
+  assert.match(cookie, /HttpOnly/); assert.match(cookie, /SameSite=Strict/);
+  assert.equal((await r.json()).token, undefined, 'le jeton n\'est pas lisible par la page');
+  const c = cookie.split(';')[0];
+  assert.equal((await fetch(base + '/api/orders', { headers: { cookie: c } })).status, 200);
+  const write = (extra) => fetch(base + '/api/tables/codes/rotate', { method: 'POST', headers: { cookie: c, ...extra } });
+  assert.equal((await write({})).status, 403, 'écriture sans l\'en-tête anti-CSRF refusée');
+  assert.equal((await write({ 'x-tablo': '1' })).status, 200);
+  for (const cd of (await api('GET', '/api/tables/codes', null, gerantToken)).data.codes) codes[cd.table] = cd.code;
+  const out = await fetch(base + '/api/auth/logout', { method: 'POST' });
+  assert.match(out.headers.get('set-cookie'), /Max-Age=0/);
+});
+
+test('double authentification TOTP : exigée à la connexion, code non rejouable', async () => {
+  const { checkTotp, totpAt, currentStep } = await import('../src/auth.js');
+  const u = (await api('POST', '/api/users', { name: 'Deux', email: 'deux@test.bj', role: 'gerant', password: PW }, rootToken)).data;
+  const t = await login('deux@test.bj');
+  const setup = (await api('POST', '/api/auth/2fa/setup', null, t)).data;
+  assert.match(setup.otpauth, /^otpauth:\/\/totp\//);
+  assert.equal((await api('POST', '/api/auth/2fa/enable', { code: '000000' }, t)).status, 400);
+  const step = currentStep();
+  assert.equal((await api('POST', '/api/auth/2fa/enable', { code: totpAt(setup.secret, step) }, t)).status, 200);
+  const attempt = (otp) => api('POST', '/api/auth/login', { email: 'deux@test.bj', password: PW, otp, returnToken: true });
+  const noOtp = await attempt(undefined);
+  assert.equal(noOtp.status, 401); assert.equal(noOtp.data.otpRequired, true);
+  assert.equal((await attempt('123456')).status, 401);
+  assert.equal((await attempt(totpAt(setup.secret, step))).status, 401, 'le code déjà utilisé pour activer ne sert pas deux fois');
+  const good = await attempt(totpAt(setup.secret, step + 1));
+  assert.equal(good.status, 200); assert.ok(good.data.token);
+  assert.equal((await attempt(totpAt(setup.secret, step + 1))).status, 401, 'pas de rejeu');
+  assert.equal(checkTotp(setup.secret, '12345'), null);
+  await api('PATCH', `/api/users/${u.id}`, { reset2fa: true, unlock: true }, rootToken);
+  assert.ok(await login('deux@test.bj'), 'le super admin peut réinitialiser la 2FA d\'un compte');
+  await api('DELETE', `/api/users/${u.id}`, null, rootToken);
+});
+
+test('sauvegarde : créée, chiffrée, restaurée dans une base temporaire et vérifiée', async () => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const { backupToFile, verifyBackup, pruneBackups } = await import('../src/backup.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-backup-'));
+  const plain = await backupToFile(dir, new Date('2026-01-01T12:00:00'));
+  assert.ok(plain.counts.orders >= 1 && plain.counts.users >= 1 && plain.counts.dishes >= 12);
+  assert.equal(plain.counts.ratehits, undefined, 'les compteurs temporaires ne sont pas sauvegardés');
+  const v = await verifyBackup(plain.file);
+  assert.equal(v.ok, true, JSON.stringify(v.problems));
+  process.env.BACKUP_PASSPHRASE = 'phrase de test pour chiffrer';
+  const enc = await backupToFile(dir, new Date('2026-01-02T12:00:00'));
+  assert.match(enc.file, /\.enc$/);
+  assert.ok(!fs.readFileSync(enc.file).includes('Spaghetti'), 'rien de lisible dans le fichier chiffré');
+  assert.equal((await verifyBackup(enc.file)).ok, true);
+  delete process.env.BACKUP_PASSPHRASE;
+  await assert.rejects(() => verifyBackup(enc.file), /BACKUP_PASSPHRASE/);
+  pruneBackups(dir, 1);
+  assert.equal(fs.readdirSync(dir).length, 1);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('supervision : santé, erreurs des navigateurs, alerte webhook limitée', async () => {
+  assert.equal((await api('GET', '/api/health')).data.ok, true);
+  assert.equal((await fetch(base + '/api/client-error', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'boom', url: '/carte' }) })).status, 204);
+  assert.equal((await api('GET', '/api/errors', null, gerantToken)).status, 403);
+  assert.ok((await api('GET', '/api/errors', null, rootToken)).data.some(e => e.message === 'boom' && e.where === 'client'));
+  const calls = [];
+  const srv = http.createServer((req, res) => { let b = ''; req.on('data', d => b += d).on('end', () => { calls.push(JSON.parse(b)); res.end('ok'); }); });
+  await new Promise(r => srv.listen(0, r));
+  process.env.ALERT_WEBHOOK_URL = `http://localhost:${srv.address().port}/hook`;
+  const { notify } = await import('../src/alerts.js');
+  assert.equal(await notify('panne ' + Date.now()), true);
+  const same = 'même message';
+  assert.equal(await notify(same), true); assert.equal(await notify(same), false, 'pas de rafale d\'alertes identiques');
+  assert.match(calls[0].text, /^\[Ci Gusta\]/);
+  delete process.env.ALERT_WEBHOOK_URL; srv.close();
 });

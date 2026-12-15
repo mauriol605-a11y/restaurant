@@ -1,28 +1,31 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, fcfa } from '../api.js';
 import { useLive } from '../useLive.js';
 import { Back, CallButtons, hhmm } from '../components.jsx';
 import { useStore } from '../store.jsx';
 import { notifyReady } from '../alerts.js';
 
-const STEPS = [['new', 'Commande reçue'], ['preparing', 'En préparation'], ['ready', 'Prête, un serveur arrive'], ['served', 'Servie à votre table']];
-const TITLES = { new: 'Bien reçu !', preparing: 'En cuisine, ça mijote.', ready: 'Votre plat est prêt !', served: 'Bon appétit !' };
+const PENDING = ['pending', 'Confirmation par un serveur'];
+const BASE = [['new', 'Commande reçue'], ['preparing', 'En préparation'], ['ready', 'Prête, un serveur arrive'], ['served', 'Servie à votre table']];
+const TITLES = { pending: 'Un serveur arrive.', new: 'Bien reçu !', preparing: 'En cuisine, ça mijote.', ready: 'Votre plat est prêt !', served: 'Bon appétit !' };
 
 const Wrap = ({ children }) => <div className="shell"><div className="phone"><div className="page">{children}</div></div></div>;
 
 export default function Track() {
   const { id } = useParams();
+  const [qs] = useSearchParams();
+  const k = qs.get('k') || '';
   const [o, setO] = useState(null);
   const [err, setErr] = useState('');
   const [sent, setSent] = useState('');
-  const load = useCallback(() => api(`/orders/${id}`).then(setO).catch(e => setErr(e.message)), [id]);
+  const load = useCallback(() => api(`/orders/${id}?k=${encodeURIComponent(k)}`).then(setO).catch(e => setErr(e.message)), [id]);
   useEffect(() => { load(); }, [load]);
-  useLive({ orderId: id }, { 'order:updated': (n) => { setO(prev => { if (prev && prev.status !== 'ready' && n.status === 'ready') notifyReady(n); return n; }); }, connect: load });
+  useLive({ orderKeys: [{ id, k }] }, { 'order:updated': (n) => { setO(prev => { if (prev && prev.status !== 'ready' && n.status === 'ready') notifyReady(n); return n; }); }, connect: load });
   const { customer } = useStore();
   const cancel = async () => {
     if (!confirm('Annuler cette commande ?')) return;
-    try { setO(await api(`/orders/${id}/cancel`, { method: 'PATCH', body: { phone: o.phone || customer.phone } })); } catch (e) { setErr(e.message); }
+    try { setO(await api(`/orders/${id}/cancel`, { method: 'PATCH', body: { key: k } })); } catch (e) { setErr(e.message); }
   };
   const call = async (type) => { try { await api('/calls', { method: 'POST', body: { table: o.table, code: customer.code, type, customerName: o.customerName } }); setSent(type); } catch (e) { setErr(e.message); } };
 
@@ -36,6 +39,7 @@ export default function Track() {
       <Link to="/carte" className="btn red">Choisir d'autres plats</Link>
     </Wrap>
   );
+  const STEPS = o.status === 'pending' ? [PENDING, ...BASE] : BASE;
   const idx = STEPS.findIndex(s => s[0] === o.status);
   const done = (i) => i < idx || (o.status === 'served' && i === idx);
   return (
@@ -57,7 +61,8 @@ export default function Track() {
       {sent && <div className="ok" role="status">{sent === 'bill' ? 'Addition demandée : un serveur arrive.' : 'Un serveur arrive à votre table.'}</div>}
       <CallButtons sent={sent} onCall={call} onReset={() => setSent('')} />
       <Link to="/carte" className="btn line">Ajouter des plats</Link>
-      {o.status === 'new' && <button className="btn line" onClick={cancel} style={{ color: 'var(--red)' }}>Annuler la commande</button>}
+      {(o.status === 'new' || o.status === 'pending') && <button className="btn line" onClick={cancel} style={{ color: 'var(--red)' }}>Annuler la commande</button>}
     </Wrap>
   );
 }
+

@@ -9,6 +9,8 @@ services:
     env_file: .env
     environment:
       MONGODB_URI: mongodb://mongo:27017/cigusta
+      BACKUP_DIR: /app/sauvegardes
+    volumes: [backups:/app/sauvegardes]
     depends_on: [mongo]
   mongo:
     image: mongo:7
@@ -21,5 +23,6 @@ services:
     volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", caddy-data:/data]
     depends_on: [app]
 volumes:
+  backups:
   mongo-data:
   caddy-data:

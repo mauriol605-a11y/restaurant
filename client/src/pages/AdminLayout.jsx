@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { getStaff, setStaff } from '../api.js';
+import { getStaff, logout } from '../api.js';
 import { Logo } from '../components.jsx';
 import { ROLE_LABEL } from '../roles.js';
 import PasswordButton from './PasswordButton.jsx';
@@ -20,7 +20,7 @@ export default function AdminLayout({ active, image = 'cuisine', title, subtitle
     ['journal', '/staff/gerant/journal', 'Journal des actions'],
     ['qr', '/staff/gerant/qr', 'QR codes des tables']
   ];
-  const out = () => { setStaff(null); nav('/staff'); };
+  const out = () => logout().then(() => nav('/staff'));
   return (
     <div className="admin">
       <aside className="side"><img className="bg" src="/img/cuisine.jpg" alt="" /><div className="sh" />

@@ -19,8 +19,7 @@ export default function Kitchen() {
   const toggleSound = () => { const v = !sound; setSound(v); localStorage.setItem('kitchenSound', v ? '1' : '0'); if (v) beep(2); };
   const load = useCallback(() => api('/orders?status=new,preparing,ready', { auth: true }).then(setOrders).catch(e => setErr(e.message)), []);
   useEffect(() => { load(); }, [load]);
-  const token = JSON.parse(localStorage.getItem('staff') || '{}').token;
-  useLive({ token }, {
+  useLive({ staff: true }, {
     connect: load,
     'order:new': (o) => { if (soundRef.current) beep(3); setOrders(a => a.some(x => x._id === o._id) ? a : [...a, o]); },
     'order:updated': (o) => setOrders(a => (o.status === 'served' || o.status === 'cancelled') ? a.filter(x => x._id !== o._id) : a.map(x => x._id === o._id ? o : x))
