@@ -1,4 +1,5 @@
 import { io } from 'socket.io-client';
+import { t } from './i18n.js';
 
 export const fcfa = (n) => Math.round(n).toLocaleString('fr-FR').replace(/[\u202f\u00a0]/g, ' ') + ' FCFA';
 export const getStaff = () => { try { return JSON.parse(localStorage.getItem('staff') || 'null'); } catch { return null; } };
@@ -9,8 +10,9 @@ export async function api(path, { method = 'GET', body, auth } = {}) {
   const headers = { 'Content-Type': 'application/json', 'X-Tablo': '1' };
   const r = await fetch('/api' + path, { method, headers, credentials: 'same-origin', body: body ? JSON.stringify(body) : undefined });
   const data = await r.json().catch(() => ({}));
-  if (r.status === 401 && auth) { setStaff(null); window.location.href = '/staff'; }
-  if (!r.ok) throw new Error(data.error || 'Erreur réseau');
+  // Session expirée : retour direct à la connexion, sans afficher de message technique.
+  if (r.status === 401 && auth) { setStaff(null); window.location.replace('/staff'); return new Promise(() => {}); }
+  if (!r.ok) throw new Error(t(data.error || 'Erreur réseau'));
   return data;
 }
 

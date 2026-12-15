@@ -4,8 +4,6 @@ import AdminLayout from './AdminLayout.jsx';
 import { BRAND } from '../brand.js';
 import { api } from '../api.js';
 
-const N = 28;
-
 // Les QR sont générés ici, avec l'adresse du site ouvert dans le navigateur (modifiable).
 export default function Qr() {
   const [base, setBase] = useState(window.location.origin);
@@ -47,10 +45,10 @@ export default function Qr() {
         {codes.map((src, i) => (
           <div key={i} className="panel col" style={{ alignItems: 'center', gap: 8, padding: 14, breakInside: 'avoid' }}>
             <div className="mute" style={{ fontSize: 12, fontWeight: 700 }}>{BRAND.name}</div>
-            <img src={src} alt={`QR code de la table ${i + 1}`} style={{ width: '100%', maxWidth: 160, height: 'auto' }} />
-            <div className="h" style={{ fontSize: 22 }}>Table {i + 1}</div>
+            <img src={src} alt={`QR code de la table ${tc.codes[i].label || tc.codes[i].table}`} style={{ width: '100%', maxWidth: 160, height: 'auto' }} />
+            <div className="h" style={{ fontSize: 22 }}>Table {tc.codes[i].label || tc.codes[i].table}</div>
             <div className="code-chip">Code {tc?.codes[i]?.code}</div>
-            <a href={src} download={`table-${String(i + 1).padStart(2, '0')}.png`} className="btn sm soft" style={{ width: '100%' }}>Télécharger</a>
+            <a href={src} download={`table-${String(tc.codes[i].table).padStart(2, '0')}.png`} className="btn sm soft" style={{ width: '100%' }}>Télécharger</a>
           </div>))}
       </div>
     </AdminLayout>

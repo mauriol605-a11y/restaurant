@@ -394,3 +394,107 @@ test('supervision : santé, erreurs des navigateurs, alerte webhook limitée', a
   assert.match(calls[0].text, /^\[Ci Gusta\]/);
   delete process.env.ALERT_WEBHOOK_URL; srv.close();
 });
+
+test('stock : décompté à la commande, rendu à l\'annulation, plat épuisé tout seul à zéro', async () => {
+  const d = byName('Spaghetti');
+  assert.equal((await api('PUT', `/api/dishes/${d._id}`, { stock: 3 }, gerantToken)).data.stock, 3);
+  const mk = (qty, table = 12) => api('POST', '/api/orders', { customerName: 'Stock', phone: '95000001', table, items: [{ dishId: d._id, qty }] });
+  const a = await mk(2);
+  assert.equal(a.status, 201);
+  const tooMany = await mk(2);
+  assert.equal(tooMany.status, 409); assert.match(tooMany.data.error, /il n'en reste que 1/);
+  assert.equal((await mk(1)).status, 201);
+  const menu = (await api('GET', '/api/menu')).data.find(x => x._id === d._id);
+  assert.equal(menu.stock, 0); assert.equal(menu.available, false, 'épuisé tout seul');
+  assert.equal((await mk(1)).status, 409);
+  await api('PATCH', `/api/orders/${a.data._id}/cancel`, { key: a.data.accessKey });
+  const back = (await api('GET', '/api/menu')).data.find(x => x._id === d._id);
+  assert.equal(back.stock, 2); assert.equal(back.available, true, 'remis en vente après annulation');
+  await api('PUT', `/api/dishes/${d._id}`, { stock: '' }, gerantToken);
+  assert.equal((await api('GET', '/api/menu')).data.find(x => x._id === d._id).stock, null);
+});
+
+test('modification d\'une commande avant la cuisine, avec stock et total recalculés', async () => {
+  const sp = byName('Spaghetti'), pz = dishes.find(x => x.category === 'Boissons');
+  const o = (await api('POST', '/api/orders', { customerName: 'Modif', phone: '95000002', table: 13, items: [{ dishId: sp._id, qty: 2 }] })).data;
+  const upd = await api('PUT', `/api/orders/${o._id}/items`, { key: o.accessKey, items: [{ dishId: sp._id, qty: 1 }, { dishId: pz._id, qty: 2 }] });
+  assert.equal(upd.status, 200); assert.equal(upd.data.total, sp.price + 2 * pz.price); assert.equal(upd.data.items.length, 2);
+  assert.equal((await api('PUT', `/api/orders/${o._id}/items`, { key: 'mauvaise', items: [{ dishId: sp._id, qty: 1 }] })).status, 404);
+  assert.equal((await api('PUT', `/api/orders/${o._id}/items`, { key: o.accessKey, items: [] })).status, 400);
+  await api('PATCH', `/api/orders/${o._id}/status`, { status: 'preparing' }, cuisineToken);
+  assert.equal((await api('PUT', `/api/orders/${o._id}/items`, { key: o.accessKey, items: [{ dishId: sp._id, qty: 1 }] })).status, 409, 'trop tard : la cuisine a commencé');
+});
+
+test('plan de salle : tables, zones et libellés modifiables', async () => {
+  const cur = (await api('GET', '/api/tables/config', null, staffToken)).data;
+  assert.equal(cur.length, 28);
+  assert.equal((await api('PUT', '/api/tables/config', { tables: [{ number: 1 }, { number: 1 }] }, gerantToken)).status, 400);
+  assert.equal((await api('PUT', '/api/tables/config', { tables: cur }, staffToken)).status, 403);
+  const next = [...cur, { number: 40, label: 'Terrasse 1', zone: 'Terrasse', seats: 6 }];
+  assert.equal((await api('PUT', '/api/tables/config', { tables: next }, gerantToken)).status, 200);
+  const floor = (await api('GET', '/api/floor', null, staffToken)).data;
+  assert.equal(floor.length, 29); assert.equal(floor.at(-1).zone, 'Terrasse');
+  const codes40 = (await api('GET', '/api/tables/codes', null, gerantToken)).data.codes.find(c => c.table === 40);
+  assert.ok(codes40.code);
+  const o = await api('POST', '/api/orders', { customerName: 'Terrasse', phone: '95000003', table: 40, code: codes40.code, items: [{ dishId: byName('Spaghetti')._id, qty: 1 }] });
+  assert.equal(o.status, 201);
+  assert.equal((await api('PUT', '/api/tables/config', { tables: cur }, gerantToken)).status, 409, 'on ne retire pas une table qui a des commandes');
+  await api('PATCH', `/api/orders/${o.data._id}/cancel`, { key: o.data.accessKey });
+  assert.equal((await api('PUT', '/api/tables/config', { tables: cur }, gerantToken)).status, 200);
+  assert.equal((await api('POST', '/api/orders', { customerName: 'X', phone: '95000004', table: 40, code: '0000', items: [{ dishId: byName('Spaghetti')._id, qty: 1 }] })).status, 400);
+});
+
+test('horaires : le gérant planifie, chacun ne voit que le sien, pas de chevauchement', async () => {
+  const users = (await api('GET', '/api/users', null, rootToken)).data;
+  const serveur = users.find(u => u.email === 'salle@test.bj'), chef = users.find(u => u.email === 'cuisine@test.bj');
+  const mk = (u, extra = {}) => api('POST', '/api/shifts', { userId: u.id, date: '2026-03-02', start: '10:00', end: '16:00', ...extra }, gerantToken);
+  const s1 = await mk(serveur); assert.equal(s1.status, 201);
+  assert.equal((await mk(serveur, { start: '15:00', end: '18:00' })).status, 409);
+  assert.equal((await mk(serveur, { start: '16:00', end: '20:00' })).status, 201);
+  assert.equal((await mk(chef)).status, 201);
+  assert.equal((await mk(serveur, { end: '09:00' })).status, 400);
+  assert.equal((await api('POST', '/api/shifts', { userId: serveur.id, date: '2026-03-02', start: '10:00', end: '16:00' }, staffToken)).status, 403);
+  assert.equal((await api('GET', '/api/shifts?from=2026-03-01&to=2026-03-31', null, gerantToken)).data.length, 3);
+  const mine = (await api('GET', '/api/shifts?from=2026-03-01&to=2026-03-31', null, staffToken)).data;
+  assert.equal(mine.length, 2); assert.ok(mine.every(s => s.userName === 'Serveur'));
+  assert.equal((await api('DELETE', `/api/shifts/${s1.data._id}`, null, gerantToken)).status, 200);
+});
+
+test('rapports : par personne, comparaison avec la période précédente, écritures comptables', async () => {
+  const d = byName('Spaghetti');
+  const o = (await api('POST', '/api/orders', { customerName: 'Compta', phone: '95000005', table: 15, items: [{ dishId: d._id, qty: 3 }] })).data;
+  for (const [s, t] of [['preparing', cuisineToken], ['ready', cuisineToken], ['served', staffToken]]) await api('PATCH', `/api/orders/${o._id}/status`, { status: s }, t);
+  await api('POST', '/api/tables/15/pay', { method: 'momo' }, staffToken);
+  const rep = (await api('GET', '/api/reports', null, gerantToken)).data;
+  const serveur = rep.staff.find(p => p.name === 'Serveur'), chef = rep.staff.find(p => p.name === 'Chef');
+  assert.ok(serveur.served >= 1 && serveur.collected >= 1 && serveur.servedRevenue >= o.total);
+  assert.ok(chef.prepared >= 1);
+  assert.ok(rep.previous.from && 'revenueChange' in rep.previous);
+  const day = new Date().toISOString().slice(0, 10);
+  const r = await fetch(`${base}/api/reports/export-compta.csv?from=${day}&to=${day}`, { headers: { authorization: 'Bearer ' + gerantToken } });
+  const csv = await r.text();
+  assert.match(csv, /"Journal";"Date";"Pièce";"Compte"/);
+  const lines = csv.split('\r\n').filter(l => l.includes(`CMD${o.number}`));
+  assert.equal(lines.length, 3);
+  const num = (l, i) => Number(l.split(';')[i].replace(/"/g, ''));
+  assert.equal(num(lines[0], 5), num(lines[1], 6) + num(lines[2], 6), 'écriture équilibrée : débit = crédits');
+  assert.match(lines[0], /585000/, 'compte Mobile Money');
+  assert.equal((await fetch(`${base}/api/reports/export-compta.csv`, { headers: { authorization: 'Bearer ' + staffToken } })).status, 403);
+});
+
+test('notification même page fermée : abonnement lié à la commande, envoi quand le plat est prêt', async () => {
+  const push = await import('../src/push.js');
+  const sent = [];
+  push.setSender(async (sub, payload) => { sent.push({ sub, payload: JSON.parse(payload) }); });
+  const o = (await api('POST', '/api/orders', { customerName: 'Push', phone: '95000006', table: 16, items: [{ dishId: byName('Spaghetti')._id, qty: 1 }] })).data;
+  assert.ok((await api('GET', '/api/push/key')).data.key.length > 20);
+  const sub = { endpoint: 'https://push.example.test/abc', keys: { p256dh: 'BPx', auth: 'au' } };
+  assert.equal((await api('POST', '/api/push/subscribe', { orderId: o._id, k: 'mauvaise', subscription: sub })).status, 404);
+  assert.equal((await api('POST', '/api/push/subscribe', { orderId: o._id, k: o.accessKey, subscription: { endpoint: 'http://non-https' } })).status, 400);
+  assert.equal((await api('POST', '/api/push/subscribe', { orderId: o._id, k: o.accessKey, subscription: sub })).status, 201);
+  await api('PATCH', `/api/orders/${o._id}/status`, { status: 'preparing' }, cuisineToken);
+  assert.equal(sent.length, 0);
+  await api('PATCH', `/api/orders/${o._id}/status`, { status: 'ready' }, cuisineToken);
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(sent.length, 1); assert.match(sent[0].payload.title, /prête/); assert.match(sent[0].payload.url, new RegExp(`k=${o.accessKey}`));
+});

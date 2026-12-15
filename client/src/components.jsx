@@ -1,15 +1,24 @@
 import React, { useEffect } from 'react';
+import { t, useLang, getLang, setLang } from './i18n.js';
 import { Link, useNavigate } from 'react-router-dom';
 
 export const Logo = ({ color, size = 46 }) => <span className={color ? 'logo-chip' : undefined}><img className="logo-img" src="/brand/ci-gusta.webp" alt="Ci Gusta" style={{ height: color ? undefined : size }} /></span>;
 
 export function Back({ to, label = 'Retour', variant = '' }) {
+  useLang();
+  label = t(label);
   const nav = useNavigate();
   return <button type="button" className={'back ' + variant} onClick={() => nav(to)} aria-label={label}><Icon name="left" size={18} /><span className="bl">{label}</span></button>;
 }
 
 export const STATUS = { pending: 'À confirmer', new: 'Reçue', preparing: 'En préparation', ready: 'Prête', served: 'Servie', cancelled: 'Annulée' };
-export const StatusPill = ({ status }) => <span className={'st ' + status}>{STATUS[status]}</span>;
+export const StatusPill = ({ status }) => { useLang(); return <span className={'st ' + status}>{t(STATUS[status])}</span>; };
+
+// Choix de la langue (français / anglais) pour les clients.
+export function LangSwitch({ className = '' }) {
+  const l = useLang();
+  return <div className={'langsw ' + className} role="group" aria-label="Langue / Language">{[['fr', 'FR', 'Français'], ['en', 'EN', 'English']].map(([k, s, n]) => <button key={k} type="button" lang={k} aria-pressed={l === k} aria-label={`${s} ${n}`} onClick={() => setLang(k)} className={l === k ? 'on' : ''}>{s}</button>)}</div>;
+}
 
 export const hhmm = (d) => new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 export { Link };
@@ -35,13 +44,14 @@ export const Icon = ({ name, size = 22, stroke = 2.2 }) => <svg width={size} hei
 
 // Deux vrais gros boutons : appeler un serveur, demander l'addition.
 export function CallButtons({ sent, onCall, onReset }) {
+  useLang();
   useEffect(() => { if (!sent) return; const t = setTimeout(onReset, 30000); return () => clearTimeout(t); }, [sent]); // eslint-disable-line
   const B = ({ type, icon, cls, title, sub, done }) => {
     const on = sent === type;
     return (
       <button type="button" className={'call ' + cls + (on ? ' done' : '')} onClick={() => !on && onCall(type)} disabled={on} aria-live="polite">
         <span className="ico"><Icon name={on ? 'check' : icon} size={26} /></span>
-        <span className="tx"><b>{on ? done : title}</b><small>{on ? 'Merci de patienter un instant' : sub}</small></span>
+        <span className="tx"><b>{t(on ? done : title)}</b><small>{t(on ? 'Merci de patienter un instant' : sub)}</small></span>
         {!on && <span className="go"><Icon name="right" size={22} /></span>}
       </button>
     );

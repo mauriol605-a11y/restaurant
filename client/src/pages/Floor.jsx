@@ -20,7 +20,7 @@ export default function Floor() {
     } catch (e) { setErr(e.message); }
   }, []);
   useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
-  useLive({ staff: true }, { connect: load, 'order:new': load, 'order:pending': load, 'order:updated': load, 'call:new': load, 'call:updated': load });
+  useLive({ staff: true }, { connect: load, 'order:new': load, 'order:pending': load, 'tables:updated': load, 'order:updated': load, 'call:new': load, 'call:updated': load });
 
   const serve = async (o) => { try { await api(`/orders/${o._id}/status`, { method: 'PATCH', body: { status: 'served' }, auth: true }); load(); } catch (e) { setErr(e.message); } };
   const cancel = async (o) => {
@@ -57,12 +57,15 @@ export default function Floor() {
             <span className="mute" style={{ marginLeft: 'auto' }}>{tables.filter(t => t.state !== 'libre').length} / {tables.length} tables occupées</span>
           </div>
           <div className="zones"><div style={{ flex: 1, background: 'var(--ink)', color: '#fff' }}>BAR</div><div style={{ flex: 1, background: '#D9D3C7', color: '#4A453C' }}>PASSE CUISINE</div></div>
-          <div className="tgrid">
-            {tables.map(t => (
-              <button key={t.number} aria-label={`Table ${t.number}, ${LBL[t.state]}`} className={`tbl s-${t.state}` + (sel === t.number ? ' sel' : '')} onClick={() => setSel(t.number)}>
-                <span className="h" style={{ fontSize: 20, lineHeight: 1 }}>{t.number}</span><small>{LBL[t.state]}</small>
-              </button>))}
-          </div>
+          {[...new Set(tables.map(t => t.zone || 'Salle'))].map(z => <section key={z} aria-label={`Zone ${z}`}>
+            {new Set(tables.map(t => t.zone)).size > 1 && <h2 className="zone-h">{z}</h2>}
+            <div className="tgrid">
+              {tables.filter(t => (t.zone || 'Salle') === z).map(t => (
+                <button key={t.number} title={`Table ${t.label || t.number}`} className={`tbl s-${t.state}` + (sel === t.number ? ' sel' : '')} onClick={() => setSel(t.number)}>
+                  <span className="h" style={{ fontSize: t.label ? 15 : 20, lineHeight: 1 }}>{t.label || t.number}</span><small>{LBL[t.state]}</small>
+                </button>))}
+            </div>
+          </section>)}
         </div>
         <div className="side-col">
           <div className="panel col todo" style={{ gap: 10 }}>

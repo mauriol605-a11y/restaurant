@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import { api, getStaff, setStaff } from '../api.js';
 
@@ -37,7 +38,7 @@ export default function PasswordButton({ className = 'ws-quit', label = 'Mon com
 
   return (<>
     <button className={className} onClick={() => setOpen(true)}>{label}</button>
-    {open && <div className="modal" onClick={close}><div className="box pw-box" role="dialog" aria-label="Mon compte" onClick={e => e.stopPropagation()} style={{ maxHeight: '90vh', overflow: 'auto' }}>
+    {open && createPortal(<div className="modal" onClick={close}><div className="box pw-box" role="dialog" aria-label="Mon compte" onClick={e => e.stopPropagation()} style={{ maxHeight: '90vh', overflow: 'auto' }}>
       <h2 className="h" style={{ margin: 0, fontSize: 24 }}>Mon compte</h2>
       <form className="col" style={{ gap: 12 }} onSubmit={submit}>
         <b>Changer mon mot de passe</b>
@@ -60,6 +61,6 @@ export default function PasswordButton({ className = 'ws-quit', label = 'Mon com
       {msg.err && <div className="err" role="alert">{msg.err}</div>}
       {msg.ok && <div className="ok" role="status">{msg.ok}</div>}
       <button type="button" className="btn line sm" onClick={close}>Fermer</button>
-    </div></div>}
+    </div></div>, document.body)}
   </>);
 }

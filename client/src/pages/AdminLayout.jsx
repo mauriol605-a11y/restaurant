@@ -9,6 +9,7 @@ import PasswordButton from './PasswordButton.jsx';
 export default function AdminLayout({ active, image = 'cuisine', title, subtitle, action, children }) {
   const nav = useNavigate();
   const s = getStaff();
+  if (!s) { window.location.replace('/staff'); return null; }
   const root = s.user.role === 'superadmin';
   const items = [
     ...(root ? [['admin', '/staff/admin', 'Comptes du personnel']] : []),
@@ -18,21 +19,20 @@ export default function AdminLayout({ active, image = 'cuisine', title, subtitle
     ['carte', '/staff/gerant/carte', 'La carte'],
     ['rapports', '/staff/gerant/rapports', 'Rapports'],
     ['journal', '/staff/gerant/journal', 'Journal des actions'],
-    ['qr', '/staff/gerant/qr', 'QR codes des tables']
+    ['tables', '/staff/gerant/tables', 'Plan de salle'],
+    ['qr', '/staff/gerant/qr', 'QR codes des tables'],
+    ['horaires', '/staff/gerant/horaires', 'Horaires du personnel'],
+    ['aide', '/staff/aide', 'Aide et guides']
   ];
   const out = () => logout().then(() => nav('/staff'));
   return (
     <div className="admin">
-      <aside className="side"><img className="bg" src="/img/cuisine.jpg" alt="" /><div className="sh" />
-        <div style={{ padding: '0 6px 18px', flex: 'none' }} className="row"><Logo color="#fff" /></div>
+      <aside className="side">
+        <div style={{ padding: '0 6px 18px', flex: 'none' }} className="row"><Logo size={44} /></div>
         <nav className="nvs" aria-label="Navigation">{items.map(([k, to, l]) => <Link key={k} to={to} className={'nv' + (active === k ? ' on' : '')}>{l}</Link>)}</nav>
-        <PasswordButton className="nv" label="Mon mot de passe" />
+        <PasswordButton className="nv" label="Mon compte" />
         <button className="nv" onClick={out} style={{ flex: 'none' }}>Se déconnecter</button>
-        <div className="hide-m" style={{ marginTop: 'auto', borderRadius: 22, overflow: 'hidden', height: 170, position: 'relative' }}>
-          <img src="/img/hote.jpg" alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', objectPosition: '50% 25%' }} />
-          <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(0deg,rgba(0,0,0,.85),rgba(0,0,0,.05) 70%)' }} />
-          <div style={{ position: 'absolute', left: 14, right: 14, bottom: 12 }}><div className="h" style={{ fontSize: 17, lineHeight: 1.1 }}>{s.user.name}</div><div style={{ fontSize: 12.5, opacity: .8 }}>{ROLE_LABEL[s.user.role]}</div></div>
-        </div>
+        <div className="side-user hide-m"><b>{s.user.name}</b><small>{ROLE_LABEL[s.user.role]}</small></div>
       </aside>
       <main className="main">
         <div className="ph-head">

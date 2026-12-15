@@ -16,7 +16,7 @@ const textToOpts = (t = '') => t.split('\n').map(l => l.trim()).filter(Boolean).
   const choices = l.slice(i + 1).split(',').map(c => c.trim()).filter(Boolean).map(c => { const m = c.match(/^(.*?)\s*\+\s*(\d+)$/); return m ? { label: m[1].trim(), extra: Number(m[2]) } : { label: c, extra: 0 }; });
   return choices.length ? [{ name: head.replace(/\*$/, '').trim(), required: head.endsWith('*'), choices }] : [];
 });
-const EMPTY = { name: '', description: '', price: '', category: 'Pizzas', station: 'chaud', photo: '/img/pizza3.jpg', allergens: [], available: true, featured: false };
+const EMPTY = { name: '', description: '', price: '', category: 'Pizzas', station: 'chaud', photo: '/img/pizza3.jpg', allergens: [], available: true, featured: false, stock: '' };
 
 export default function CarteAdmin() {
   const [dishes, setDishes] = useState([]);
@@ -46,7 +46,7 @@ export default function CarteAdmin() {
               <div key={d._id} className="dishrow" style={{ background: edit?._id === d._id ? 'var(--sand)' : undefined }}>
                 <div className="tile" style={{ width: 56, height: 56, borderRadius: 14 }}><img src={d.photo} alt="" /></div>
                 <button className="grow" style={{ background: 'none', border: 0, padding: 0, fontWeight: 700, textAlign: 'left', minWidth: 140 }} onClick={() => setEdit({ ...d, optionsText: optsToText(d.options) })}>{d.name}<div className="mute" style={{ fontSize: 13, fontWeight: 500 }}>{fcfa(d.price)}</div></button>
-                <span style={{ fontSize: 13, fontWeight: 700, color: d.available ? 'var(--green)' : 'var(--mute)' }}>{d.available ? 'Disponible' : 'Épuisé'}</span>
+                <span style={{ fontSize: 13, fontWeight: 700, color: d.available ? 'var(--green)' : 'var(--mute)' }}>{d.available ? 'Disponible' : 'Épuisé'}{d.stock != null && <small style={{ display: 'block', fontWeight: 600 }}>Stock : {d.stock}</small>}</span>
                 <button className={'sw' + (d.available ? ' on' : '')} onClick={() => toggle(d)} role="switch" aria-checked={d.available} aria-label={`${d.name} disponible`} />
               </div>))}
             {!dishes.some(d => d.category === cat) && <div className="mute" style={{ padding: 20 }}>Aucun plat dans cette catégorie.</div>}
@@ -59,6 +59,7 @@ export default function CarteAdmin() {
           <label className="col" style={{ gap: 6 }}><span className="lbl">Nom</span><input className="in" value={edit.name} onChange={set('name')} /></label>
           <div className="row"><label className="col grow" style={{ gap: 6 }}><span className="lbl">Prix (FCFA)</span><input className="in" value={edit.price} onChange={set('price')} inputMode="numeric" /></label>
             <label className="col grow" style={{ gap: 6 }}><span className="lbl">Catégorie</span><select className="in" value={edit.category} onChange={set('category')}>{CATS.map(c => <option key={c}>{c}</option>)}</select></label></div>
+          <label className="col" style={{ gap: 6 }}><span className="lbl">Stock (laisser vide = non suivi)</span><input className="in" value={edit.stock ?? ''} onChange={set('stock')} inputMode="numeric" placeholder="ex. 20 portions" /><span className="mute" style={{ fontSize: 12 }}>Chaque commande le diminue ; à 0, le plat passe en « épuisé » tout seul.</span></label>
           <label className="col" style={{ gap: 6 }}><span className="lbl">Poste en cuisine</span><select className="in" value={edit.station} onChange={set('station')}>{STATIONS.map(c => <option key={c}>{c}</option>)}</select></label>
           <label className="col" style={{ gap: 6 }}><span className="lbl">Description</span><textarea className="in" value={edit.description} onChange={set('description')} /></label>
           <label className="col" style={{ gap: 6 }}><span className="lbl">Options au choix (une par ligne)</span>

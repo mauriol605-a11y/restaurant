@@ -24,6 +24,9 @@ const dishSchema = new Schema({
   category: { type: String, enum: ['Pizzas', 'Pâtes', 'Burgers', 'Glaces', 'Boissons'], required: true },
   photo: { type: String, default: '' },
   available: { type: Boolean, default: true },
+  // Stock : null = non suivi. Chaque commande le diminue ; à 0 le plat passe en « épuisé » tout seul.
+  stock: { type: Number, default: null, min: 0 },
+  soldOutAuto: { type: Boolean, default: false },
   featured: { type: Boolean, default: false },
   allergens: { type: [String], default: [] },
   station: { type: String, enum: ['chaud', 'froid', 'dessert', 'bar'], default: 'chaud' },
@@ -54,6 +57,7 @@ const orderSchema = new Schema({
   paid: { type: Boolean, default: false },
   payMethod: { type: String, enum: ['', 'cash', 'momo', 'card'], default: '' },
   paidAt: Date,
+  confirmedBy: String, readyBy: String, servedBy: String, paidBy: String,
   cancelReason: { type: String, default: '' },
   cancelledBy: { type: String, default: '' },
   times: {
@@ -84,6 +88,16 @@ const rateSchema = new Schema({ _id: String, n: { type: Number, default: 0 }, ex
 // Erreurs du serveur et des navigateurs (conservées 30 jours).
 const errorSchema = new Schema({ at: { type: Date, default: Date.now, expires: 30 * 86400 }, where: String, message: String, stack: String, extra: String });
 
+// Réglages : liste des tables, clés de notification…
+const settingSchema = new Schema({ _id: String, value: Schema.Types.Mixed, list: [{ _id: false, number: Number, label: String, zone: String, seats: Number }] });
+
+// Planning du personnel.
+const shiftSchema = new Schema({ user: { type: Schema.Types.ObjectId, ref: 'User', required: true }, userName: String, role: String, date: { type: String, required: true }, start: { type: String, required: true }, end: { type: String, required: true }, note: { type: String, default: '' } }, { timestamps: true });
+shiftSchema.index({ date: 1, user: 1 });
+
+// Abonnements aux notifications (liés à une commande, effacés après 2 jours).
+const pushSchema = new Schema({ order: { type: Schema.Types.ObjectId, index: true }, endpoint: String, sub: Schema.Types.Mixed, expireAt: { type: Date, expires: 0 } });
+
 const counterSchema = new Schema({ _id: String, seq: { type: Number, default: 0 } });
 
 export const User = model('User', userSchema);
@@ -93,6 +107,9 @@ export const Call = model('Call', callSchema);
 export const Audit = model('Audit', auditSchema);
 export const RateHit = model('RateHit', rateSchema);
 export const ErrorLog = model('ErrorLog', errorSchema);
+export const Setting = model('Setting', settingSchema);
+export const Shift = model('Shift', shiftSchema);
+export const PushSub = model('PushSub', pushSchema);
 export const Counter = model('Counter', counterSchema);
 
 export async function nextOrderNumber() {

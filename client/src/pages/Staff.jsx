@@ -12,6 +12,7 @@ export const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${Str
 export function StaffShell({ title, subtitle, tabs, children }) {
   const nav = useNavigate();
   const s = getStaff();
+  if (!s) { window.location.replace('/staff'); return null; }
   const boss = s.user.role === 'gerant' || s.user.role === 'superadmin';
   const out = () => logout().then(() => nav('/staff'));
   return (
@@ -24,6 +25,7 @@ export function StaffShell({ title, subtitle, tabs, children }) {
         <div className="ws-tabs">{tabs}</div>
         <div className="ws-r">
           <span className="ws-user"><b>{s.user.name}</b><small>{ROLE_LABEL[s.user.role]}</small></span>
+          <button className="ws-quit" onClick={() => nav('/staff/aide')}>Aide</button>
           <PasswordButton />
           <button className="ws-quit" onClick={out}>Quitter</button>
         </div>

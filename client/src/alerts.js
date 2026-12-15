@@ -43,3 +43,16 @@ export function notifyReady(o) {
 }
 export const canNotify = () => 'Notification' in window && Notification.permission === 'default';
 export const askNotify = () => ('Notification' in window ? Notification.requestPermission() : Promise.resolve('denied'));
+
+// Notification même page fermée : abonne cet appareil à la commande (nécessite le site publié en HTTPS).
+const b64 = (s) => Uint8Array.from(atob((s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+export const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+export async function enablePush(api, orderId, k) {
+  if (!pushSupported()) throw new Error('Ce navigateur ne gère pas les notifications.');
+  const reg = await navigator.serviceWorker.getRegistration();
+  if (!reg) throw new Error('Disponible sur le site publié (HTTPS).');
+  if (await Notification.requestPermission() !== 'granted') throw new Error('Notifications refusées : activez-les dans les réglages du navigateur.');
+  const { key } = await api('/push/key');
+  const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(key) });
+  await api('/push/subscribe', { method: 'POST', body: { orderId, k, subscription: sub.toJSON() } });
+}

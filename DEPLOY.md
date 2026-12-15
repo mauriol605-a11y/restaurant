@@ -66,3 +66,14 @@ docker compose exec mongo mongosh cigusta --eval "db.orders.deleteMany({}); db.c
 
 ## Paiement en ligne (Mobile Money)
 Aujourd'hui le personnel **enregistre** le règlement à la table (espèces, Mobile Money, carte) ; il apparaît dans les rapports. Le paiement directement depuis le téléphone du client demande un compte chez un prestataire (ex. FedaPay, KKiaPay, MTN MoMo) : à ouvrir au nom de Ci Gusta, puis à brancher.
+
+## Un restaurant, une installation
+Cette version gère **un seul restaurant par installation** (une base, un domaine, une carte). Pour un second établissement, lancez une seconde installation (autre dossier ou serveur, autre base, autre nom de domaine) : les données des deux restaurants restent ainsi totalement séparées. Une gestion de plusieurs restaurants dans une même installation (comptes, cartes et rapports par établissement) est un chantier à part.
+
+## Plan de salle
+Gérant → « Plan de salle » : tables numérotées de 1 à 999, nom affiché, zone (Salle, Terrasse, Glacier…), places. Sans réglage, 28 tables (`TABLE_COUNT`). Après un ajout, imprimez les QR codes des nouvelles tables.
+
+## Tests
+- `npm test` : 32 tests serveur (API, droits, stock, sauvegarde…).
+- `npm run test:e2e` : parcours complet dans un vrai navigateur + audit d'accessibilité automatique (WCAG AA) de toutes les pages. Localement, utilise Microsoft Edge ou Chrome installés (`PW_CHANNEL=chrome` pour Chrome).
+- `node scripts/load-test.mjs` : test de charge sur un serveur de test (jamais sur le site en service).

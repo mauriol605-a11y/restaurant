@@ -8,3 +8,5 @@ test.log
 restaurant/
 sauvegardes
 qrcodes
+test-results/
+playwright-report/

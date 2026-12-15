@@ -13,5 +13,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Tests d'interface et d'accessibilité (navigateur)
+        run: npx playwright install --with-deps chromium && npx playwright test
       - name: Failles connues dans les dépendances
         run: npm audit --audit-level=high

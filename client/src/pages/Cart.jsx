@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
+import { t, useLang } from '../i18n.js';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { api, fcfa } from '../api.js';
 import { useStore } from '../store.jsx';
 import { Back, Icon } from '../components.jsx';
 
 export default function Cart() {
+  useLang();
   const { customer, setCustomer, cart, setCart, remove, total, count, rememberOrder } = useStore();
   const nav = useNavigate();
   const [note, setNote] = useState('');
@@ -13,8 +15,8 @@ export default function Cart() {
   if (!customer.table || !customer.name) return <Navigate to={customer.table ? `/t/${customer.table}` : "/"} replace />;
 
   const send = async () => {
-    if (!customer.name.trim()) return setErr('Indiquez votre nom.');
-    if (customer.phone.replace(/\D/g, '').length < 8) return setErr('Indiquez un numéro de téléphone valide.');
+    if (!customer.name.trim()) return setErr(t("Indiquez votre nom."));
+    if (customer.phone.replace(/\D/g, '').length < 8) return setErr(t("Indiquez un numéro de téléphone valide."));
     setBusy(true); setErr('');
     try {
       const o = await api('/orders', { method: 'POST', body: { customerName: customer.name, phone: customer.phone, table: Number(customer.table), code: customer.code, note, items: cart.map(l => ({ dishId: l.dishId, qty: l.qty, note: l.note, options: (l.options || []).map(o => ({ name: o.name, label: o.label })) })) } });
@@ -28,13 +30,13 @@ export default function Cart() {
     <div className="shell cream"><div className="phone cream"><div className="cart">
       <div className="cart-hero">
         <img src="/img/pizza2.jpg" alt="" />
-        <div className="top"><Back to="/carte" variant="glass" label="La carte" /><span className="pill glassy">Table {customer.table}</span></div>
-        <div className="txt"><h1 className="h">Mon panier</h1><p>{count ? `${count} article${count > 1 ? 's' : ''} prêt${count > 1 ? 's' : ''} à partir en cuisine` : 'Rien pour le moment'}</p></div>
+        <div className="top"><Back to="/carte" variant="glass" label={t("La carte")} /><span className="pill glassy">{t('Table')} {customer.table}</span></div>
+        <div className="txt"><h1 className="h">{t("Mon panier")}</h1><p>{count ? t(count > 1 ? '{n} articles prêts à partir en cuisine' : '{n} article prêt à partir en cuisine', { n: count }) : t('Rien pour le moment')}</p></div>
       </div>
 
       <div className="cart-body">
         {cart.length === 0 ? (
-          <div className="empty"><div className="big-ic"><Icon name="bag" size={34} /></div><b>Votre panier est vide</b><span className="mute">Choisissez vos plats sur la carte.</span><Link to="/carte" className="btn red auto" style={{ marginTop: 6 }}>Voir la carte</Link></div>
+          <div className="empty"><div className="big-ic"><Icon name="bag" size={34} /></div><b>{t("Votre panier est vide")}</b><span className="mute">{t("Choisissez vos plats sur la carte.")}</span><Link to="/carte" className="btn red auto" style={{ marginTop: 6 }}>{t("Voir la carte")}</Link></div>
         ) : (
           <div className="col" style={{ gap: 12 }}>
             {cart.map((l, i) => (
@@ -47,31 +49,31 @@ export default function Cart() {
                   <div className="price">{fcfa(l.price * l.qty)}</div>
                 </div>
                 <div className="qty" role="group" aria-label={`Quantité ${l.name}`}>
-                  <button onClick={() => l.qty > 1 ? setQty(i, -1) : remove(i)} aria-label="Moins"><Icon name={l.qty > 1 ? 'minus' : 'trash'} size={17} stroke={2.6} /></button>
+                  <button onClick={() => l.qty > 1 ? setQty(i, -1) : remove(i)} aria-label={t("Moins")}><Icon name={l.qty > 1 ? 'minus' : 'trash'} size={17} stroke={2.6} /></button>
                   <b>{l.qty}</b>
-                  <button onClick={() => setQty(i, 1)} aria-label="Plus"><Icon name="plus" size={17} stroke={2.6} /></button>
+                  <button onClick={() => setQty(i, 1)} aria-label={t("Plus")}><Icon name="plus" size={17} stroke={2.6} /></button>
                 </div>
               </div>
             ))}
-            <Link to="/carte" className="add-more"><Icon name="plus" size={18} stroke={2.6} />Ajouter un autre plat</Link>
+            <Link to="/carte" className="add-more"><Icon name="plus" size={18} stroke={2.6} />{t("Ajouter un autre plat")}</Link>
           </div>
         )}
 
         {cart.length > 0 && <>
           <section className="panel2">
-            <div className="who"><div><div className="lbl">Commande de</div><b>{customer.name}</b><span className="mute"> · {customer.phone} · Table {customer.table}</span></div><Link to={`/t/${customer.table}`} className="edit">Modifier</Link></div>
-            <textarea className="in white" value={note} onChange={e => setNote(e.target.value)} maxLength={300} placeholder="Une remarque pour la cuisine ? Allergie, bien cuite…" aria-label="Remarque pour la cuisine" />
+            <div className="who"><div><div className="lbl">{t("Commande de")}</div><b>{customer.name}</b><span className="mute"> · {customer.phone} · Table {customer.table}</span></div><Link to={`/t/${customer.table}`} className="edit">{t("Modifier")}</Link></div>
+            <textarea className="in white" value={note} onChange={e => setNote(e.target.value)} maxLength={300} placeholder={t("Une remarque pour la cuisine ? Allergie, bien cuite…")} aria-label={t("Remarque pour la cuisine")} />
           </section>
 
           <section className="recap">
             <img src="/img/glace4.jpg" alt="" />
             <div className="in">
               <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-end' }}>
-                <div><div className="lbl" style={{ color: 'rgba(255,255,255,.75)' }}>Total à régler à la fin du repas</div><div className="h tot">{fcfa(total)}</div></div>
-                <span className="pill glassy">Table {customer.table}</span>
+                <div><div className="lbl" style={{ color: 'rgba(255,255,255,.75)' }}>{t("Total à régler à la fin du repas")}</div><div className="h tot">{fcfa(total)}</div></div>
+                <span className="pill glassy">{t('Table')} {customer.table}</span>
               </div>
               {err && <div className="err" role="alert">{err}</div>}
-              <button className="send" disabled={!cart.length || busy} onClick={send}>{busy ? 'Envoi en cours…' : <>Envoyer en cuisine <Icon name="arrow" size={22} /></>}</button>
+              <button className="send" disabled={!cart.length || busy} onClick={send}>{busy ? t('Envoi en cours…') : <>{t("Envoyer en cuisine")} <Icon name="arrow" size={22} /></>}</button>
             </div>
           </section>
         </>}

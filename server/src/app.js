@@ -4,7 +4,8 @@ import bcrypt from 'bcryptjs';
 import QRCode from 'qrcode';
 import mongoose from 'mongoose';
 import helmet from 'helmet';
-import { User, Dish, Order, Call, Counter, Audit, nextOrderNumber, TABLE_COUNT } from './models.js';
+import { User, Dish, Order, Call, Counter, Audit, Setting, Shift, nextOrderNumber, TABLE_COUNT } from './models.js';
+import * as push from './push.js';
 import { recordError } from './alerts.js';
 import { ErrorLog } from './models.js';
 import { verifyToken, signToken, passwordProblem, cookieToken, sessionCookie, clearCookie, newTotpSecret, checkTotp, otpauthUrl } from './auth.js';
@@ -50,8 +51,15 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     }
     return true;
   };
+  // Plan de salle : liste des tables modifiable par le gérant (par défaut 1 à TABLE_COUNT).
+  const tableList = async () => {
+    const s = await Setting.findById('tables');
+    return s?.list?.length ? s.list.map(t => ({ number: t.number, label: t.label || '', zone: t.zone || 'Salle', seats: t.seats || 4 })) : Array.from({ length: TABLE_COUNT }, (_, i) => ({ number: i + 1, label: '', zone: 'Salle', seats: 4 }));
+  };
+  const tableExists = async (n) => Number.isInteger(n) && (await tableList()).some(t => t.number === n);
+  const codeList = async (e) => (await tableList()).map(t => ({ table: t.number, label: t.label, zone: t.zone, code: tableCode(t.number, e) }));
   // Les numéros de téléphone ne sortent jamais vers le public.
-  const clean = (o) => { const j = o.toObject ? o.toObject() : { ...o }; delete j.phone; delete j.accessKey; return j; };
+  const clean = (o) => { const j = o.toObject ? o.toObject() : { ...o }; delete j.phone; delete j.accessKey; delete j.confirmedBy; delete j.readyBy; delete j.servedBy; delete j.paidBy; return j; };
   const keyOk = (o, k) => !!o && typeof k === 'string' && sameCode(k, o.accessKey);
   const emit = (event, payload, room = 'staff') => io && io.to(room).emit(event, payload);
 
@@ -259,7 +267,14 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
 
   app.put('/api/dishes/:id', manager, wrap(async (req, res) => {
     if (!validId(req.params.id)) return bad(res, 'Plat introuvable', 404);
-    const dish = await Dish.findByIdAndUpdate(req.params.id, pickDish(req.body, true), { returnDocument: 'after', runValidators: true });
+    const upd = pickDish(req.body, true);
+    const before = await Dish.findById(req.params.id);
+    if (before && 'stock' in upd) {
+      if (upd.stock === 0) { upd.available = false; upd.soldOutAuto = true; }
+      else if (upd.stock > 0 && before.soldOutAuto) { upd.available = true; upd.soldOutAuto = false; }
+      else if (upd.stock === null) upd.soldOutAuto = false;
+    }
+    const dish = await Dish.findByIdAndUpdate(req.params.id, upd, { returnDocument: 'after', runValidators: true });
     if (!dish) return bad(res, 'Plat introuvable', 404);
     audit(req, 'plat modifié', `${dish.name} (${dish.price} FCFA)`);
     emit('menu:updated', dish, 'all');
@@ -268,7 +283,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
 
   app.patch('/api/dishes/:id/availability', staff, wrap(async (req, res) => {
     if (!validId(req.params.id)) return bad(res, 'Plat introuvable', 404);
-    const dish = await Dish.findByIdAndUpdate(req.params.id, { available: !!req.body.available }, { returnDocument: 'after' });
+    const dish = await Dish.findByIdAndUpdate(req.params.id, { available: !!req.body.available, soldOutAuto: false }, { returnDocument: 'after' });
     if (!dish) return bad(res, 'Plat introuvable', 404);
     audit(req, dish.available ? 'plat remis en vente' : 'plat épuisé', dish.name);
     emit('menu:updated', dish, 'all');
@@ -285,18 +300,10 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
   }));
 
   // ---------- Commandes ----------
-  app.post('/api/orders', orderLimit, wrap(async (req, res) => {
-    const { customerName, phone, table, items, note } = req.body || {};
-    const tableNo = Number(table);
-    if (!customerName || !String(customerName).trim()) return bad(res, 'Votre nom est requis');
-    if (!phone || String(phone).replace(/\D/g, '').length < 8) return bad(res, 'Numéro de téléphone invalide');
-    if (!Number.isInteger(tableNo) || tableNo < 1 || tableNo > TABLE_COUNT) return bad(res, `Numéro de table invalide (1 à ${TABLE_COUNT})`);
-    if (!Array.isArray(items) || !items.length || items.length > 40) return bad(res, 'Le panier est vide ou trop grand');
-    if (!(await checkTable(req, res, tableNo))) return;
-    const cleanPhone = String(phone).trim().slice(0, 30);
-    if (await Order.countDocuments({ phone: cleanPhone, status: { $in: ['new', 'preparing', 'ready'] } }) >= 6) return bad(res, 'Vous avez déjà plusieurs commandes en cours. Attendez qu\'elles soient servies.', 429);
-    const ids = items.map(i => i.dishId);
-    if (ids.some(id => !validId(id))) return bad(res, 'Plat invalide');
+  // Vérifie un panier et calcule les lignes et le total (prix toujours recalculés côté serveur).
+  const buildLines = async (items) => {
+    const ids = items.map(i => i?.dishId);
+    if (ids.some(id => !validId(id))) return { error: 'Plat invalide', code: 400 };
     const dishes = await Dish.find({ _id: { $in: ids } });
     const byId = new Map(dishes.map(d => [d.id, d]));
     const lines = [];
@@ -304,21 +311,64 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     for (const i of items) {
       const d = byId.get(String(i.dishId));
       const qty = Number(i.qty);
-      if (!d) return bad(res, 'Plat introuvable');
-      if (!d.available) return bad(res, `« ${d.name} » n'est plus disponible`, 409);
-      if (!Number.isInteger(qty) || qty < 1 || qty > 20) return bad(res, 'Quantité invalide');
+      if (!d) return { error: 'Plat introuvable', code: 400 };
+      if (!d.available) return { error: `« ${d.name} » n'est plus disponible`, code: 409 };
+      if (!Number.isInteger(qty) || qty < 1 || qty > 20) return { error: 'Quantité invalide', code: 400 };
       const picked = [];
       for (const o of d.options || []) {
         const sel = (Array.isArray(i.options) ? i.options : []).find(x => x && x.name === o.name);
         const ch = sel && o.choices.find(c => c.label === sel.label);
-        if (sel && !ch) return bad(res, `Option invalide pour « ${d.name} »`);
-        if (!ch && o.required) return bad(res, `Choisissez « ${o.name} » pour ${d.name}`);
+        if (sel && !ch) return { error: `Option invalide pour « ${d.name} »`, code: 400 };
+        if (!ch && o.required) return { error: `Choisissez « ${o.name} » pour ${d.name}`, code: 400 };
         if (ch) picked.push({ name: o.name, label: ch.label, extra: ch.extra || 0 });
       }
       const unit = d.price + picked.reduce((s, p) => s + p.extra, 0);
       total += unit * qty;
       lines.push({ dish: d._id, name: d.name, price: unit, qty, options: picked, note: String(i.note || '').slice(0, 200), photo: d.photo, station: d.station });
     }
+    return { lines, total };
+  };
+  // Stock : retire les quantités (opération atomique, jamais de stock négatif) ; à 0 le plat passe en « épuisé ».
+  const sumQty = (lines) => { const m = new Map(); for (const l of lines) m.set(String(l.dish), (m.get(String(l.dish)) || 0) + l.qty); return m; };
+  const giveStock = async (lines) => {
+    for (const [id, q] of sumQty(lines)) {
+      const d = await Dish.findOneAndUpdate({ _id: id, stock: { $ne: null } }, { $inc: { stock: q } }, { returnDocument: 'after' });
+      if (d && d.soldOutAuto && d.stock > 0) { d.available = true; d.soldOutAuto = false; await d.save(); }
+      if (d) emit('menu:updated', d, 'all');
+    }
+  };
+  const takeStock = async (lines) => {
+    const taken = [];
+    for (const [id, q] of sumQty(lines)) {
+      const d = await Dish.findOneAndUpdate({ _id: id, stock: { $ne: null, $gte: q } }, { $inc: { stock: -q } }, { returnDocument: 'after' });
+      if (d) {
+        taken.push({ dish: id, qty: q });
+        if (d.stock <= 0) { d.available = false; d.soldOutAuto = true; await d.save(); }
+        emit('menu:updated', d, 'all');
+        continue;
+      }
+      const cur = await Dish.findById(id);
+      if (cur && cur.stock == null) continue; // plat sans suivi de stock
+      await giveStock(taken);
+      return cur ? `« ${cur.name} » : il n'en reste que ${cur.stock}` : 'Plat introuvable';
+    }
+    return null;
+  };
+  app.post('/api/orders', orderLimit, wrap(async (req, res) => {
+    const { customerName, phone, table, items, note } = req.body || {};
+    const tableNo = Number(table);
+    if (!customerName || !String(customerName).trim()) return bad(res, 'Votre nom est requis');
+    if (!phone || String(phone).replace(/\D/g, '').length < 8) return bad(res, 'Numéro de téléphone invalide');
+    if (!(await tableExists(tableNo))) return bad(res, 'Numéro de table invalide');
+    if (!Array.isArray(items) || !items.length || items.length > 40) return bad(res, 'Le panier est vide ou trop grand');
+    if (!(await checkTable(req, res, tableNo))) return;
+    const cleanPhone = String(phone).trim().slice(0, 30);
+    if (await Order.countDocuments({ phone: cleanPhone, status: { $in: ['new', 'preparing', 'ready'] } }) >= 6) return bad(res, 'Vous avez déjà plusieurs commandes en cours. Attendez qu\'elles soient servies.', 429);
+    const built = await buildLines(items);
+    if (built.error) return bad(res, built.error, built.code);
+    const { lines, total } = built;
+    const stockErr = await takeStock(lines);
+    if (stockErr) return bad(res, stockErr, 409);
     // Client déjà vu à cette table (commande acceptée il y a moins de 3 h, non encaissée) : envoi direct en cuisine.
     // Sinon, un serveur confirme d'abord que la personne est bien à la table : un code de table photographié ne suffit plus.
     let status = 'new';
@@ -329,6 +379,39 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     });
     emit(status === 'pending' ? 'order:pending' : 'order:new', clean(order));
     res.status(201).json({ ...clean(order), accessKey: order.accessKey });
+  }));
+
+  // Modifier sa commande tant que la cuisine n'a pas commencé (quantités, plats retirés ou ajoutés).
+  app.put('/api/orders/:id/items', cancelLimit, wrap(async (req, res) => {
+    if (!validId(req.params.id)) return bad(res, 'Commande introuvable', 404);
+    const o = await Order.findById(req.params.id);
+    if (!keyOk(o, req.body?.key)) return bad(res, 'Commande introuvable', 404);
+    if (o.status !== 'new' && o.status !== 'pending') return bad(res, 'La cuisine a déjà commencé : demandez à un serveur', 409);
+    const items = req.body?.items;
+    if (!Array.isArray(items) || !items.length || items.length > 40) return bad(res, 'La commande doit garder au moins un plat (sinon, annulez-la)');
+    const built = await buildLines(items);
+    if (built.error) return bad(res, built.error, built.code);
+    const old = o.items.map(i => ({ dish: i.dish, qty: i.qty }));
+    await giveStock(old);
+    const err = await takeStock(built.lines);
+    if (err) { await takeStock(old); return bad(res, err, 409); }
+    o.items = built.lines; o.total = built.total;
+    if (typeof req.body.note === 'string') o.note = req.body.note.slice(0, 300);
+    await o.save();
+    emit('order:updated', o);
+    emit('order:updated', clean(o), `order:${o.id}`);
+    res.json(clean(o));
+  }));
+
+  // Notifications même page fermée.
+  app.get('/api/push/key', wrap(async (req, res) => res.json({ key: (await push.vapid()).publicKey })));
+  app.post('/api/push/subscribe', cancelLimit, wrap(async (req, res) => {
+    const { orderId, k, subscription } = req.body || {};
+    if (!validId(orderId)) return bad(res, 'Commande introuvable', 404);
+    const o = await Order.findById(orderId);
+    if (!keyOk(o, k)) return bad(res, 'Commande introuvable', 404);
+    try { await push.subscribe(o._id, subscription); } catch (e) { return bad(res, e.message); }
+    res.status(201).json({ ok: true });
   }));
 
   // plusieurs commandes d'un coup (« Mon espace » du client)
@@ -371,11 +454,14 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     if (NEXT[o.status] !== status) return bad(res, `Transition impossible de « ${o.status} » à « ${status} »`, 409);
     if (status === 'served' && req.user.role === 'cuisine') return bad(res, 'Seule la salle peut marquer une commande servie', 403);
     o.status = status;
+    if (status === 'ready') o.readyBy = req.user.name;
+    if (status === 'served') o.servedBy = req.user.name;
     o.set(`times.${status}`, new Date());
     await o.save();
     audit(req, 'commande ' + status, `n°${o.number} table ${o.table}`);
     emit('order:updated', o);
     emit('order:updated', clean(o), `order:${o.id}`);
+    if (status === 'ready') push.notifyOrder(o.id, { title: `Commande n° ${o.number} prête`, body: 'Un serveur arrive à votre table.', url: `/suivi/${o.id}?k=${o.accessKey}` }).catch(() => {});
     res.json(o);
   }));
 
@@ -387,6 +473,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     if (!o) return bad(res, 'Commande introuvable', 404);
     if (o.status !== 'pending') return bad(res, 'Cette commande n\'attend pas de confirmation', 409);
     o.status = 'new';
+    o.confirmedBy = req.user.name;
     await o.save();
     audit(req, 'commande confirmée', `n°${o.number} table ${o.table}`);
     emit('order:new', clean(o));
@@ -402,10 +489,13 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     const o = await Order.findById(req.params.id);
     if (!o) return bad(res, 'Commande introuvable', 404);
     if (o.status === 'served' || o.status === 'cancelled') return bad(res, 'Cette commande ne peut plus être annulée', 409);
-    const h = req.headers.authorization || '';
+    // Personnel (jeton ou cookie de session) ou client (clé secrète de la commande).
+    const hasSession = (req.headers.authorization || '').startsWith('Bearer ') || !!cookieToken(req.headers.cookie);
     let by = 'client';
-    if (h.startsWith('Bearer ')) {
-      const p = await verifyToken(h.slice(7));
+    if (hasSession) {
+      const bearer = (req.headers.authorization || '').startsWith('Bearer ');
+      if (!bearer && req.headers['x-tablo'] !== '1') return bad(res, 'Requête refusée', 403);
+      const p = await verifyToken(bearer ? req.headers.authorization.slice(7) : cookieToken(req.headers.cookie)).catch(() => null);
       if (!p) return bad(res, 'Session expirée', 401);
       by = p.name || p.role;
     } else {
@@ -417,17 +507,19 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     o.cancelReason = String(req.body?.reason || (by === 'client' ? 'Annulée par le client' : '')).slice(0, 120);
     o.set('times.cancelled', new Date());
     await o.save();
+    await giveStock(o.items);
     if (by !== 'client') audit({ ...req, user: { name: by, role: 'personnel' } }, 'commande annulée', `n°${o.number} table ${o.table} : ${o.cancelReason}`);
     emit('order:updated', o);
     emit('order:updated', clean(o), `order:${o.id}`);
-    res.json(h.startsWith('Bearer ') ? o : clean(o));
+    if (by !== 'client') push.notifyOrder(o.id, { title: `Commande n° ${o.number} annulée`, body: o.cancelReason || 'Un serveur va vous expliquer.', url: `/suivi/${o.id}?k=${o.accessKey}` }).catch(() => {});
+    res.json(by === 'client' ? clean(o) : o);
   }));
 
   // ---------- Appels ----------
   app.post('/api/calls', callLimit, wrap(async (req, res) => {
     const { table, type, customerName } = req.body || {};
     const t = Number(table);
-    if (!Number.isInteger(t) || t < 1 || t > TABLE_COUNT) return bad(res, 'Table invalide');
+    if (!(await tableExists(t))) return bad(res, 'Table invalide');
     if (!['waiter', 'bill'].includes(type)) return bad(res, 'Type invalide');
     if (!(await checkTable(req, res, t))) return;
     let call = await Call.findOne({ table: t, type, resolved: false });
@@ -450,7 +542,8 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     const [orders, calls] = await Promise.all([Order.find({ status: { $in: ['pending', 'new', 'preparing', 'ready'] } }), Call.find({ resolved: false })]);
     const eating = await Order.find({ status: 'served', paid: false, updatedAt: { $gte: new Date(Date.now() - 90 * 60000) } });
     const tables = [];
-    for (let n = 1; n <= TABLE_COUNT; n++) {
+    for (const def of await tableList()) {
+      const n = def.number;
       const o = orders.filter(x => x.table === n);
       const c = calls.filter(x => x.table === n);
       let state = 'libre';
@@ -459,21 +552,42 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
       else if (o.some(x => x.status === 'ready')) state = 'servir';
       else if (o.length) state = 'prep';
       else if (eating.some(x => x.table === n)) state = 'mange';
-      tables.push({ number: n, state, orders: o.map(x => x.id), calls: c.map(x => ({ id: x.id, type: x.type })), customer: (o[0] || eating.find(x => x.table === n))?.customerName || null });
+      tables.push({ number: n, label: def.label, zone: def.zone, seats: def.seats, state, orders: o.map(x => x.id), calls: c.map(x => ({ id: x.id, type: x.type })), customer: (o[0] || eating.find(x => x.table === n))?.customerName || null });
     }
     res.json(tables);
+  }));
+
+  app.get('/api/tables/config', staff, wrap(async (req, res) => res.json(await tableList())));
+  app.put('/api/tables/config', manager, wrap(async (req, res) => {
+    const src = Array.isArray(req.body?.tables) ? req.body.tables : null;
+    if (!src || !src.length || src.length > 200) return bad(res, 'Liste de tables invalide (1 à 200 tables)');
+    const list = [], seen = new Set();
+    for (const t of src) {
+      const number = Number(t?.number);
+      if (!Number.isInteger(number) || number < 1 || number > 999) return bad(res, 'Numéro de table invalide (1 à 999)');
+      if (seen.has(number)) return bad(res, `La table ${number} est en double`);
+      seen.add(number);
+      list.push({ number, label: String(t.label || '').trim().slice(0, 20), zone: String(t.zone || 'Salle').trim().slice(0, 30) || 'Salle', seats: Math.min(50, Math.max(1, Math.round(Number(t.seats) || 4))) });
+    }
+    list.sort((x, y) => x.number - y.number);
+    const removed = (await tableList()).filter(t => !seen.has(t.number)).map(t => t.number);
+    if (removed.length && await Order.exists({ table: { $in: removed }, $or: [{ status: { $in: ['pending', 'new', 'preparing', 'ready'] } }, { paid: false, status: { $ne: 'cancelled' }, createdAt: { $gte: new Date(Date.now() - 12 * 3600 * 1000) } }] })) return bad(res, 'Une table à retirer a des commandes en cours ou non encaissées', 409);
+    await Setting.findOneAndUpdate({ _id: 'tables' }, { $set: { list } }, { upsert: true });
+    audit(req, 'plan de salle modifié', `${list.length} tables`);
+    emit('tables:updated', list);
+    res.json(list);
   }));
 
   // Codes de table pour l'impression des QR (gérant) ; « rotate » invalide tous les anciens codes.
   app.get('/api/tables/codes', manager, wrap(async (req, res) => {
     const e = await epoch();
-    res.json({ required: requireTableCode(), codes: Array.from({ length: TABLE_COUNT }, (_, i) => ({ table: i + 1, code: tableCode(i + 1, e) })) });
+    res.json({ required: requireTableCode(), codes: await codeList(e) });
   }));
   app.post('/api/tables/codes/rotate', manager, wrap(async (req, res) => {
     await Counter.findOneAndUpdate({ _id: 'codeEpoch' }, { $inc: { seq: 1 } }, { upsert: true });
     audit(req, 'codes de table renouvelés');
     const e = await epoch();
-    res.json({ required: requireTableCode(), codes: Array.from({ length: TABLE_COUNT }, (_, i) => ({ table: i + 1, code: tableCode(i + 1, e) })) });
+    res.json({ required: requireTableCode(), codes: await codeList(e) });
   }));
 
   // Encaissement à la table (espèces, Mobile Money, carte) : le personnel enregistre le règlement.
@@ -481,13 +595,13 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
   const unpaid = (n) => Order.find({ table: n, status: { $nin: ['cancelled', 'pending'] }, paid: false, createdAt: { $gte: new Date(Date.now() - 12 * 3600 * 1000) } }).sort({ createdAt: 1 });
   app.get('/api/tables/:n/bill', staff, wrap(async (req, res) => {
     const n = Number(req.params.n);
-    if (!Number.isInteger(n) || n < 1 || n > TABLE_COUNT) return bad(res, 'Table invalide');
+    if (!(await tableExists(n))) return bad(res, 'Table invalide');
     const orders = await unpaid(n);
     res.json({ table: n, orders: orders.map(clean), total: orders.reduce((s, o) => s + o.total, 0) });
   }));
   app.post('/api/tables/:n/pay', staff, wrap(async (req, res) => {
     const n = Number(req.params.n);
-    if (!Number.isInteger(n) || n < 1 || n > TABLE_COUNT) return bad(res, 'Table invalide');
+    if (!(await tableExists(n))) return bad(res, 'Table invalide');
     if (req.user.role === 'cuisine') return bad(res, 'Seuls la salle et le gérant encaissent', 403);
     const method = req.body?.method;
     if (!METHODS.includes(method)) return bad(res, 'Mode de paiement invalide');
@@ -495,7 +609,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     if (!orders.length) return bad(res, 'Rien à encaisser sur cette table', 409);
     if (orders.some(o => o.status !== 'served' && req.body?.force !== true)) return bad(res, 'Des plats ne sont pas encore servis. Confirmez pour encaisser quand même.', 409);
     const now = new Date();
-    await Order.updateMany({ _id: { $in: orders.map(o => o._id) } }, { $set: { paid: true, payMethod: method, paidAt: now } });
+    await Order.updateMany({ _id: { $in: orders.map(o => o._id) } }, { $set: { paid: true, payMethod: method, paidAt: now, paidBy: req.user.name } });
     audit(req, 'encaissement', `table ${n} : ${orders.reduce((s, o) => s + o.total, 0)} FCFA (${method})`);
     emit('order:updated', { table: n, paid: true });
     res.json({ table: n, total: orders.reduce((s, o) => s + o.total, 0), method, orders: orders.length });
@@ -503,7 +617,7 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
 
   app.get('/api/tables/:n/qr', manager, wrap(async (req, res) => {
     const n = Number(req.params.n);
-    if (!Number.isInteger(n) || n < 1 || n > TABLE_COUNT) return bad(res, 'Table invalide');
+    if (!(await tableExists(n))) return bad(res, 'Table invalide');
     const url = `${publicUrl}/t/${n}?c=${tableCode(n, await epoch())}`;
     const dataUrl = await QRCode.toDataURL(url, { margin: 1, width: 360 });
     res.json({ table: n, url, dataUrl });
@@ -542,7 +656,22 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     const revenue = ok.reduce((s, o) => s + o.total, 0);
     const byMethod = { cash: 0, momo: 0, card: 0, unpaid: 0 };
     for (const o of ok) byMethod[o.paid ? o.payMethod : 'unpaid'] += o.total;
+    // Par personne : qui a confirmé, préparé, servi, encaissé.
+    const staffMap = {};
+    const who = (n) => n && (staffMap[n] ||= { name: n, confirmed: 0, prepared: 0, served: 0, servedRevenue: 0, collected: 0, collectedRevenue: 0 });
+    for (const o of ok) {
+      if (who(o.confirmedBy)) who(o.confirmedBy).confirmed++;
+      if (who(o.readyBy)) who(o.readyBy).prepared++;
+      if (who(o.servedBy)) { who(o.servedBy).served++; who(o.servedBy).servedRevenue += o.total; }
+      if (who(o.paidBy)) { who(o.paidBy).collected++; who(o.paidBy).collectedRevenue += o.total; }
+    }
+    // Comparaison avec la période précédente de même durée.
+    const span = to - from, pFrom = new Date(from.getTime() - span);
+    const prev = (await Order.find({ createdAt: { $gte: pFrom, $lt: from }, status: { $nin: ['cancelled', 'pending'] } })).reduce((s, o) => ({ orders: s.orders + 1, revenue: s.revenue + o.total }), { orders: 0, revenue: 0 });
+    const pct = (now, before) => before ? Math.round((now - before) / before * 1000) / 10 : null;
     res.json({
+      staff: Object.values(staffMap).sort((x, y) => y.servedRevenue - x.servedRevenue),
+      previous: { from: ymd(pFrom), to: ymd(new Date(from.getTime() - 86400000)), orders: prev.orders, revenue: prev.revenue, basket: prev.orders ? Math.round(prev.revenue / prev.orders) : 0, ordersChange: pct(ok.length, prev.orders), revenueChange: pct(revenue, prev.revenue) },
       byMethod,
       from: ymd(from), to: ymd(new Date(to.getTime() - 86400000)),
       orders: ok.length, cancelled: all.filter(o => o.status === 'cancelled').length, revenue, basket: ok.length ? Math.round(revenue / ok.length) : 0,
@@ -562,6 +691,58 @@ export function createApp({ io, publicUrl = 'http://localhost:5173' } = {}) {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="commandes-${ymd(from)}.csv"`);
     res.send('\uFEFF' + rows.map(r => r.map(cell).join(';')).join('\r\n'));
+  }));
+
+  // Export comptable : une écriture par commande encaissée (débit trésorerie, crédit ventes HT et TVA).
+  // Comptes et taux modifiables (ACCT_CASH, ACCT_MOMO, ACCT_CARD, ACCT_SALES, ACCT_VAT, VAT_RATE) : à valider avec votre comptable.
+  app.get('/api/reports/export-compta.csv', manager, wrap(async (req, res) => {
+    const [from, to] = range(req.query);
+    const rate = Number(process.env.VAT_RATE ?? 18);
+    const acct = { cash: process.env.ACCT_CASH || '571000', momo: process.env.ACCT_MOMO || '585000', card: process.env.ACCT_CARD || '521000' };
+    const sales = process.env.ACCT_SALES || '701000', vat = process.env.ACCT_VAT || '443100';
+    const orders = await Order.find({ paid: true, paidAt: { $gte: from, $lt: to } }).sort({ paidAt: 1 });
+    const cell = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+    const rows = [['Journal', 'Date', 'Pièce', 'Compte', 'Libellé', 'Débit', 'Crédit']];
+    for (const o of orders) {
+      const ttc = o.total, ht = Math.round(ttc / (1 + rate / 100)), tva = ttc - ht;
+      const d = ymd(o.paidAt), piece = 'CMD' + o.number, lib = `Vente table ${o.table} cmd ${o.number}`;
+      rows.push(['VT', d, piece, acct[o.payMethod] || acct.cash, lib, ttc, 0]);
+      rows.push(['VT', d, piece, sales, lib, 0, ht]);
+      if (tva) rows.push(['VT', d, piece, vat, lib + ' (TVA ' + rate + '%)', 0, tva]);
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="ecritures-ventes-${ymd(from)}.csv"`);
+    res.send('\uFEFF' + rows.map(r => r.map(cell).join(';')).join('\r\n'));
+  }));
+
+  // ---------- Horaires du personnel ----------
+  app.get('/api/staff-list', manager, wrap(async (req, res) => res.json((await User.find({ active: true, role: { $ne: 'superadmin' } }).sort({ name: 1 })).map(u => ({ id: u.id, name: u.name, role: u.role })))));
+  const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const dayOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !isNaN(new Date(s));
+  app.get('/api/shifts', staff, wrap(async (req, res) => {
+    const q = {};
+    if (dayOk(req.query.from) || dayOk(req.query.to)) q.date = { ...(dayOk(req.query.from) ? { $gte: req.query.from } : {}), ...(dayOk(req.query.to) ? { $lte: req.query.to } : {}) };
+    if (!['gerant', 'superadmin'].includes(req.user.role)) q.user = req.user.id; // chacun ne voit que son planning
+    res.json(await Shift.find(q).sort({ date: 1, start: 1 }));
+  }));
+  app.post('/api/shifts', manager, wrap(async (req, res) => {
+    const { userId, date, start, end, note } = req.body || {};
+    if (!validId(userId)) return bad(res, 'Employé introuvable', 404);
+    const u = await User.findById(userId);
+    if (!u || u.role === 'superadmin') return bad(res, 'Employé introuvable', 404);
+    if (!dayOk(date) || !HM.test(start || '') || !HM.test(end || '')) return bad(res, 'Date ou heures invalides');
+    if (end <= start) return bad(res, 'La fin doit être après le début');
+    if (await Shift.exists({ user: u._id, date, start: { $lt: end }, end: { $gt: start } })) return bad(res, 'Cette personne a déjà un horaire qui chevauche celui-ci', 409);
+    const s = await Shift.create({ user: u._id, userName: u.name, role: u.role, date, start, end, note: String(note || '').slice(0, 100) });
+    audit(req, 'horaire ajouté', `${u.name} ${date} ${start}-${end}`);
+    res.status(201).json(s);
+  }));
+  app.delete('/api/shifts/:id', manager, wrap(async (req, res) => {
+    if (!validId(req.params.id)) return bad(res, 'Horaire introuvable', 404);
+    const s = await Shift.findByIdAndDelete(req.params.id);
+    if (!s) return bad(res, 'Horaire introuvable', 404);
+    audit(req, 'horaire supprimé', `${s.userName} ${s.date}`);
+    res.json({ ok: true });
   }));
 
   // ---------- Erreurs ----------
@@ -585,6 +766,7 @@ function pickDish(b = {}, partial = false) {
   set('photo', b.photo);
   if (!partial || b.available !== undefined) out.available = b.available !== false;
   if (!partial || b.featured !== undefined) out.featured = !!b.featured;
+  if (!partial || b.stock !== undefined) { const n = b.stock === '' || b.stock == null ? null : Math.floor(Number(b.stock)); out.stock = Number.isFinite(n) && n >= 0 ? n : null; }
   set('allergens', Array.isArray(b.allergens) ? b.allergens : []);
   set('station', b.station);
   if (!partial || b.options !== undefined) out.options = (Array.isArray(b.options) ? b.options : []).slice(0, 6).map(o => ({ name: String(o?.name || '').trim().slice(0, 40), required: !!o?.required, choices: (Array.isArray(o?.choices) ? o.choices : []).slice(0, 12).map(c => ({ label: String(c?.label || '').trim().slice(0, 40), extra: Math.max(0, Math.round(Number(c?.extra) || 0)) })).filter(c => c.label) })).filter(o => o.name && o.choices.length);

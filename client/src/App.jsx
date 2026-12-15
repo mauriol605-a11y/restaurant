@@ -1,6 +1,7 @@
 import React from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { Provider } from './store.jsx';
+import { useLang } from './i18n.js';
 import { getStaff } from './api.js';
 import { home } from './roles.js';
 import Identify from './pages/Identify.jsx';
@@ -19,6 +20,10 @@ import Privacy from './pages/Privacy.jsx';
 import Journal from './pages/Journal.jsx';
 import Qr from './pages/Qr.jsx';
 import Accounts from './pages/Accounts.jsx';
+import Receipt from './pages/Receipt.jsx';
+import TablesAdmin from './pages/TablesAdmin.jsx';
+import Shifts from './pages/Shifts.jsx';
+import Help from './pages/Help.jsx';
 
 function Guard({ roles, children }) {
   const s = getStaff();
@@ -28,6 +33,7 @@ function Guard({ roles, children }) {
 }
 
 export default function App() {
+  useLang();
   return (
     <Provider>
       <Routes>
@@ -39,6 +45,7 @@ export default function App() {
         <Route path="/panier" element={<Cart />} />
         <Route path="/espace" element={<Espace />} />
         <Route path="/suivi/:id" element={<Track />} />
+        <Route path="/recu/:id" element={<Receipt />} />
         <Route path="/addition" element={<Bill />} />
         <Route path="/staff" element={<StaffLogin />} />
         <Route path="/staff/cuisine" element={<Guard roles={['cuisine', 'gerant']}><Kitchen /></Guard>} />
@@ -48,6 +55,9 @@ export default function App() {
         <Route path="/staff/gerant/rapports" element={<Guard roles={['gerant']}><Reports /></Guard>} />
         <Route path="/staff/gerant/journal" element={<Guard roles={['gerant']}><Journal /></Guard>} />
         <Route path="/staff/gerant/qr" element={<Guard roles={['gerant']}><Qr /></Guard>} />
+        <Route path="/staff/gerant/tables" element={<Guard roles={['gerant']}><TablesAdmin /></Guard>} />
+        <Route path="/staff/gerant/horaires" element={<Guard roles={['gerant']}><Shifts /></Guard>} />
+        <Route path="/staff/aide" element={<Guard roles={['cuisine', 'salle', 'gerant']}><Help /></Guard>} />
         <Route path="/staff/admin" element={<Guard roles={['superadmin']}><Accounts /></Guard>} />
         <Route path="/presentation" element={<Navigate to="/" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
