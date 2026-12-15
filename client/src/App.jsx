@@ -1,5 +1,6 @@
 import React from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
+import StaffFrame from './pages/StaffFrame.jsx';
 import { Provider } from './store.jsx';
 import { useLang } from './i18n.js';
 import { getStaff } from './api.js';
@@ -25,6 +26,7 @@ import TablesAdmin from './pages/TablesAdmin.jsx';
 import Shifts from './pages/Shifts.jsx';
 import Presence from './pages/Presence.jsx';
 import Help from './pages/Help.jsx';
+import Kiosk from './pages/Kiosk.jsx';
 
 function Guard({ roles, children }) {
   const s = getStaff();
@@ -49,19 +51,21 @@ export default function App() {
         <Route path="/recu/:id" element={<Receipt />} />
         <Route path="/addition" element={<Bill />} />
         <Route path="/staff" element={<StaffLogin />} />
-        <Route path="/staff/cuisine" element={<Guard roles={['cuisine', 'gerant']}><Kitchen /></Guard>} />
-        <Route path="/staff/salle" element={<Guard roles={['salle', 'gerant']}><Floor /></Guard>} />
-        <Route path="/staff/gerant" element={<Guard roles={['gerant']}><Overview /></Guard>} />
-        <Route path="/staff/gerant/carte" element={<Guard roles={['gerant']}><CarteAdmin /></Guard>} />
-        <Route path="/staff/gerant/rapports" element={<Guard roles={['gerant']}><Reports /></Guard>} />
-        <Route path="/staff/gerant/journal" element={<Guard roles={['gerant']}><Journal /></Guard>} />
-        <Route path="/staff/gerant/qr" element={<Guard roles={['gerant']}><Qr /></Guard>} />
-        <Route path="/staff/gerant/tables" element={<Guard roles={['gerant']}><TablesAdmin /></Guard>} />
-        <Route path="/staff/gerant/horaires" element={<Guard roles={['gerant']}><Shifts /></Guard>} />
-
-        <Route path="/staff/gerant/presence" element={<Guard roles={['gerant']}><Presence /></Guard>} />
-        <Route path="/staff/aide" element={<Guard roles={['cuisine', 'salle', 'gerant']}><Help /></Guard>} />
-        <Route path="/staff/admin" element={<Guard roles={['superadmin']}><Accounts /></Guard>} />
+        <Route path="/pointage" element={<Kiosk />} />
+        <Route element={<StaffFrame />}>
+          <Route path="/staff/cuisine" element={<Guard roles={['cuisine', 'gerant']}><Kitchen /></Guard>} />
+          <Route path="/staff/salle" element={<Guard roles={['salle', 'gerant']}><Floor /></Guard>} />
+          <Route path="/staff/gerant" element={<Guard roles={['gerant']}><Overview /></Guard>} />
+          <Route path="/staff/gerant/carte" element={<Guard roles={['gerant']}><CarteAdmin /></Guard>} />
+          <Route path="/staff/gerant/rapports" element={<Guard roles={['gerant']}><Reports /></Guard>} />
+          <Route path="/staff/gerant/journal" element={<Guard roles={['gerant']}><Journal /></Guard>} />
+          <Route path="/staff/gerant/qr" element={<Guard roles={['gerant']}><Qr /></Guard>} />
+          <Route path="/staff/gerant/tables" element={<Guard roles={['gerant']}><TablesAdmin /></Guard>} />
+          <Route path="/staff/gerant/horaires" element={<Guard roles={['gerant']}><Shifts /></Guard>} />
+          <Route path="/staff/gerant/presence" element={<Guard roles={['gerant']}><Presence /></Guard>} />
+          <Route path="/staff/aide" element={<Guard roles={['cuisine', 'salle', 'gerant']}><Help /></Guard>} />
+          <Route path="/staff/admin" element={<Guard roles={['superadmin']}><Accounts /></Guard>} />
+        </Route>
         <Route path="/presentation" element={<Navigate to="/" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import QRCode from 'qrcode';
 import mongoose from 'mongoose';
 import helmet from 'helmet';
-import { User, Dish, Order, Call, Counter, Audit, Setting, Shift, Attendance, nextOrderNumber, localDay, TABLE_COUNT } from './models.js';
+import { User, Dish, Order, Call, Counter, Audit, Setting, Shift, Attendance, FaceTemplate, nextOrderNumber, localDay, TABLE_COUNT } from './models.js';
 import * as push from './push.js';
 import { recordError } from './alerts.js';
 import { ErrorLog } from './models.js';
@@ -96,6 +96,7 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
   const staff = auth('staff');
   const manager = auth('gerant');
   const root = auth('superadmin');
+  const kiosk = auth('borne'); // borne de pointage, gérant, super admin
 
   // Pour les outils de surveillance (UptimeRobot, Docker…) : 200 si le site ET la base répondent, 503 sinon.
   app.get('/api/health', async (req, res) => {
@@ -203,7 +204,7 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
   }));
 
   // ---------- Comptes du personnel (super admin uniquement) ----------
-  const ROLES = ['cuisine', 'salle', 'gerant'];
+  const ROLES = ['cuisine', 'salle', 'gerant', 'borne'];
   const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, active: u.active !== false, createdAt: u.createdAt, locked: !!(u.lockedUntil && u.lockedUntil > new Date()), totp: !!u.totpEnabled, lastLoginAt: u.lastLoginAt });
   const emailOk = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
@@ -249,6 +250,7 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
     if (!u) return bad(res, 'Compte introuvable', 404);
     if (u.role === 'superadmin') return bad(res, 'Le compte super admin ne peut pas être supprimé', 409);
     await u.deleteOne();
+    await FaceTemplate.deleteOne({ user: u._id });
     kick(u.id);
     audit(req, 'compte supprimé', u.email);
     res.json({ ok: true });
@@ -734,7 +736,7 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
   }));
 
   // ---------- Horaires du personnel ----------
-  app.get('/api/staff-list', manager, wrap(async (req, res) => res.json((await User.find({ active: true, role: { $ne: 'superadmin' } }).sort({ name: 1 })).map(u => ({ id: u.id, name: u.name, role: u.role })))));
+  app.get('/api/staff-list', manager, wrap(async (req, res) => res.json((await User.find({ active: true, role: { $nin: ['superadmin', 'borne'] } }).sort({ name: 1 })).map(u => ({ id: u.id, name: u.name, role: u.role })))));
   const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
   const dayOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !isNaN(new Date(s));
   app.get('/api/shifts', staff, wrap(async (req, res) => {
@@ -785,10 +787,14 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
     emit('presence:updated', { user: u.id, kind });
     return kind;
   };
-  app.get('/api/attendance/me', staff, wrap(async (req, res) => { await closeStale(); res.json(await stateOf(req.user.id)); }));
+  app.get('/api/attendance/me', staff, wrap(async (req, res) => { await closeStale(); res.json({ ...(await stateOf(req.user.id)), face: !!(await FaceTemplate.exists({ user: req.user.id })) }); }));
   app.post('/api/attendance/punch', staff, wrap(async (req, res) => {
     const u = await User.findById(req.user.id);
     if (!u || !u.active) return bad(res, 'Compte introuvable', 404);
+    // Si le visage est enregistré (ou exigé), le pointage simple est refusé : il faut passer le contrôle du visage.
+    const enrolled = !!(await FaceTemplate.exists({ user: u._id }));
+    if (enrolled && process.env.FACE_STRICT !== 'false') return res.status(403).json({ error: 'Votre visage est enregistré : pointez avec la reconnaissance faciale.', needFace: true });
+    if (!enrolled && process.env.FACE_REQUIRED === 'true') return res.status(403).json({ error: 'Votre visage n\'est pas encore enregistré. Demandez au gérant de l\'enregistrer.', needEnroll: true });
     const kind = await punch(u, u.name, 'pointage');
     audit(req, 'pointage ' + kind, u.name);
     res.json({ kind, ...(await stateOf(u._id)) });
@@ -805,8 +811,9 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
   app.get('/api/attendance', manager, wrap(async (req, res) => {
     await closeStale();
     const day = dayOk(req.query.date) ? req.query.date : localDay();
+    const tpls = await FaceTemplate.find().select('user');
     const [users, recs, shifts] = await Promise.all([
-      User.find({ active: true, role: { $ne: 'superadmin' } }).sort({ name: 1 }),
+      User.find({ active: true, role: { $nin: ['superadmin', 'borne'] } }).sort({ name: 1 }),
       Attendance.find({ day }).sort({ start: 1 }),
       Shift.find({ date: day }).sort({ start: 1 })
     ]);
@@ -822,16 +829,90 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
       if (open) status = 'present'; else if (r.length) status = 'parti';
       else if (sh.length && (!isToday || nowHM < plus(sh[0].start, grace))) status = sh.length && isToday ? 'attendu' : 'absent';
       const late = !!(first && sh.length && new Date(first.start).toTimeString().slice(0, 5) > plus(sh[0].start, grace)) || (status === 'absent' && isToday && sh.length > 0 && nowHM >= plus(sh[0].start, grace));
-      return { id: u.id, name: u.name, role: u.role, status, late, since: open?.start || null, firstIn: first?.start || null, lastOut: r.filter(x => x.end).pop()?.end || null, minutes: r.reduce((s, x) => s + minutesOf(x), 0), shifts: sh.map(s => ({ start: s.start, end: s.end })), lastLoginAt: u.lastLoginAt || null, manual: r.some(x => x.method === 'manuel') };
+      return { id: u.id, name: u.name, role: u.role, status, late, since: open?.start || null, firstIn: first?.start || null, lastOut: r.filter(x => x.end).pop()?.end || null, minutes: r.reduce((s, x) => s + minutesOf(x), 0), shifts: sh.map(s => ({ start: s.start, end: s.end })), lastLoginAt: u.lastLoginAt || null, manual: r.some(x => x.method === 'manuel'), viaFace: r.some(x => x.method === 'visage'), face: tpls.some(t => String(t.user) === String(u._id)), photos: r.filter(x => x.thumb).length };
     });
     res.json({ day, people, present: people.filter(p => p.status === 'present').length, late: people.filter(p => p.late).length, planned: people.filter(p => p.shifts.length).length });
   }));
+  // ---------- Reconnaissance faciale (pointage) ----------
+  // Le navigateur calcule un gabarit (128 nombres) à partir de la caméra ; le serveur le compare aux gabarits enregistrés.
+  // Aucune photo n'est utilisée pour comparer. Une petite vignette est gardée FACE_PHOTO_DAYS jours comme preuve pour le gérant.
+  const faceThr = () => Number(process.env.FACE_THRESHOLD || 0.45);
+  const faceMargin = () => Number(process.env.FACE_MARGIN || 0.05);
+  const validDesc = (d) => Array.isArray(d) && d.length === 128 && d.every(x => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) < 5);
+  const dist = (a, b) => { let s = 0; for (let i = 0; i < 128; i++) { const d = a[i] - b[i]; s += d * d; } return Math.sqrt(s); };
+  const bestOf = (probes, templates) => { let m = Infinity; for (const p of probes) for (const t of templates) m = Math.min(m, dist(p, t)); return m; };
+  const thumbOk = (t) => typeof t === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(t) && t.length < 30000 ? t : undefined;
+  const faceLimit = limiter({ name: 'face', windowMs: 60000, max: 40, message: 'Trop d\'essais. Patientez une minute.' });
+
+  app.get('/api/face/status', manager, wrap(async (req, res) => {
+    const [users, tpls] = await Promise.all([User.find({ active: true, role: { $nin: ['superadmin', 'borne'] } }).sort({ name: 1 }), FaceTemplate.find()]);
+    res.json(users.map(u => { const t = tpls.find(x => String(x.user) === String(u._id)); return { id: u.id, name: u.name, role: u.role, enrolled: !!t, enrolledAt: t?.updatedAt || null }; }));
+  }));
+  app.post('/api/face/enroll/:userId', manager, wrap(async (req, res) => {
+    if (!validId(req.params.userId)) return bad(res, 'Employé introuvable', 404);
+    const u = await User.findById(req.params.userId);
+    if (!u || ['superadmin', 'borne'].includes(u.role)) return bad(res, 'Employé introuvable', 404);
+    const ds = req.body?.descriptors;
+    if (req.body?.consent !== true) return bad(res, 'Le consentement de l\'employé est requis');
+    if (!Array.isArray(ds) || ds.length < 3 || ds.length > 8 || !ds.every(validDesc)) return bad(res, 'Capture du visage invalide : recommencez');
+    // Les captures doivent venir de la même personne.
+    for (let i = 0; i < ds.length; i++) for (let j = i + 1; j < ds.length; j++) if (dist(ds[i], ds[j]) > 0.55) return bad(res, 'Les captures ne correspondent pas à un même visage : recommencez face à la caméra, seul(e) dans l\'image.');
+    // Un même visage ne peut pas être enregistré sous deux comptes.
+    for (const t of await FaceTemplate.find({ user: { $ne: u._id } })) if (bestOf(ds, t.descriptors) < faceThr()) { const o = await User.findById(t.user); return bad(res, `Ce visage est déjà enregistré pour ${o?.name || 'un autre compte'}`, 409); }
+    await FaceTemplate.findOneAndUpdate({ user: u._id }, { descriptors: ds, enrolledBy: req.user.name }, { upsert: true });
+    audit(req, 'visage enregistré', u.name);
+    res.status(201).json({ ok: true });
+  }));
+  app.delete('/api/face/:userId', manager, wrap(async (req, res) => {
+    if (!validId(req.params.userId)) return bad(res, 'Employé introuvable', 404);
+    const r = await FaceTemplate.findOneAndDelete({ user: req.params.userId });
+    if (r) audit(req, 'visage effacé', String(req.params.userId));
+    res.json({ ok: true });
+  }));
+
+  // Pointage par le visage. Borne (1 contre tous) ou employé connecté (1 contre 1 : son propre visage).
+  const facePunch = (self) => wrap(async (req, res) => {
+    const probes = req.body?.descriptors;
+    if (!Array.isArray(probes) || probes.length < 1 || probes.length > 3 || !probes.every(validDesc)) return bad(res, 'Capture du visage invalide');
+    if (req.body?.liveness !== true) return bad(res, 'Le contrôle de présence réelle (clignement ou mouvement de tête) n\'a pas été réussi');
+    if (probes.length > 1 && dist(probes[0], probes[probes.length - 1]) > 0.5) return bad(res, 'Le visage a changé pendant le contrôle : recommencez');
+    const pool = self ? await FaceTemplate.find({ user: req.user.id }) : await FaceTemplate.find();
+    const scored = [];
+    for (const t of pool) { const u = await User.findById(t.user); if (u && u.active && !['superadmin', 'borne'].includes(u.role)) scored.push({ u, d: bestOf(probes, t.descriptors) }); }
+    scored.sort((x, y) => x.d - y.d);
+    const best = scored[0], second = scored[1];
+    const refuse = (why, d) => { audit(req, 'pointage visage refusé', `${why}${Number.isFinite(d) ? ' (distance ' + d.toFixed(2) + ')' : ''}`); return res.status(403).json({ error: why }); };
+    if (!best) return refuse(self ? 'Votre visage n\'est pas enregistré. Demandez au gérant de l\'enregistrer.' : 'Aucun visage enregistré');
+    if (best.d >= faceThr()) return refuse('Visage non reconnu', best.d);
+    if (second && second.d - best.d < faceMargin()) return refuse('Reconnaissance incertaine : rapprochez-vous et regardez la caméra', best.d);
+    const u = best.u;
+    // Évite un « départ » immédiat par un second passage involontaire.
+    const recent = await Attendance.findOne({ user: u._id, $or: [{ start: { $gt: new Date(Date.now() - 45000) } }, { end: { $gt: new Date(Date.now() - 45000) } }] });
+    if (recent) return res.json({ kind: 'déjà', name: u.name, role: u.role, at: new Date(), message: 'Déjà pointé à l\'instant' });
+    const kind = await punch(u, u.name, 'visage');
+    const thumb = thumbOk(req.body?.thumb);
+    const last = await Attendance.findOne({ user: u._id }).sort({ updatedAt: -1 });
+    if (last) { if (thumb) last.thumb = thumb; last.score = Number(best.d.toFixed(3)); await last.save(); }
+    audit(req, 'pointage ' + kind + ' (visage)', `${u.name} · distance ${best.d.toFixed(2)}`);
+    res.json({ kind, name: u.name, role: u.role, at: new Date(), ...(await stateOf(u._id)) });
+  });
+  app.post('/api/attendance/face', kiosk, faceLimit, facePunch(false));
+  app.post('/api/attendance/face/self', staff, faceLimit, facePunch(true));
+
+  // Preuves du jour (vignettes) pour le gérant.
+  app.get('/api/attendance/photos', manager, wrap(async (req, res) => {
+    if (!validId(req.query.userId)) return bad(res, 'Employé introuvable', 404);
+    const day = dayOk(req.query.date) ? req.query.date : localDay();
+    const recs = await Attendance.find({ user: req.query.userId, day }).sort({ start: 1 });
+    res.json(recs.map(r => ({ id: r.id, start: r.start, end: r.end, method: r.method, score: r.score ?? null, by: r.by || '', thumb: r.thumb || null })));
+  }));
+
   // Heures de la semaine : minutes travaillées par personne et par jour.
   app.get('/api/attendance/week', manager, wrap(async (req, res) => {
     await closeStale();
     const to = dayOk(req.query.to) ? req.query.to : localDay();
     const days = Array.from({ length: 7 }, (_, i) => localDay(new Date(new Date(to + 'T12:00').getTime() - (6 - i) * 864e5)));
-    const [users, recs] = await Promise.all([User.find({ active: true, role: { $ne: 'superadmin' } }).sort({ name: 1 }), Attendance.find({ day: { $in: days } })]);
+    const [users, recs] = await Promise.all([User.find({ active: true, role: { $nin: ['superadmin', 'borne'] } }).sort({ name: 1 }), Attendance.find({ day: { $in: days } })]);
     res.json({ days, people: users.map(u => ({ id: u.id, name: u.name, role: u.role, minutes: days.map(d => recs.filter(r => String(r.user) === String(u._id) && r.day === d).reduce((s, r) => s + minutesOf(r), 0)) })) });
   }));
 

@@ -101,3 +101,43 @@ test('présence : l\'employé pointe, le gérant le voit présent', async ({ bro
   await row.getByRole('button', { name: 'Marquer le départ' }).click();
   await expect(row).toContainText('Parti');
 });
+
+test('cadre fixe : la barre latérale ne se recharge pas quand on change de page', async ({ page }) => {
+  await staffLogin(page, 'gerant@e2e.test');
+  await page.goto('/staff/gerant');
+  await page.evaluate(() => { document.querySelector('.side').dataset.keep = 'oui'; });
+  for (const nom of ['Cuisine', 'Salle', 'Rapports', 'Journal des actions', 'Vue d\'ensemble']) {
+    await page.locator('.side').getByRole('link', { name: nom, exact: true }).click();
+    await expect(page.locator('main h1')).toBeVisible();
+    expect(await page.evaluate(() => document.querySelector('.side')?.dataset.keep), nom).toBe('oui');
+  }
+});
+
+test('cuisine : disposition par ticket, une action claire par commande', async ({ page }) => {
+  await staffLogin(page, 'cuisine@e2e.test');
+  await page.goto('/staff/cuisine');
+  await expect(page.getByRole('region', { name: 'Écran de cuisine' })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Afficher' })).toBeVisible();
+  await expect(page.locator('.side')).toHaveCount(0); // le cuisinier n'a pas la barre de gestion
+});
+
+test('visage : l\'enregistrement exige le consentement avant d\'allumer la caméra', async ({ page }) => {
+  await staffLogin(page, 'gerant@e2e.test');
+  await page.goto('/staff/gerant/presence');
+  await page.getByRole('button', { name: 'Enregistrer le visage' }).first().click();
+  const dlg = page.getByRole('dialog');
+  await expect(dlg).toContainText('Cochez la case pour commencer');
+  await expect(dlg.locator('video')).toHaveCount(0);
+  await dlg.getByRole('checkbox').check();
+  await expect(dlg.locator('video')).toHaveCount(1);
+  await expect(dlg.getByRole('status')).toContainText(/Chargement|Placez|Démarrage|Regardez|Rapprochez|Centrez/, { timeout: 60000 });
+});
+
+test('visage : la borne de pointage affiche la caméra et réclame un visage', async ({ page }) => {
+  await staffLogin(page, 'gerant@e2e.test');
+  await page.goto('/pointage');
+  await expect(page.getByRole('heading', { name: 'Pointage du personnel' })).toBeVisible();
+  await expect(page.locator('video')).toBeVisible();
+  await expect(page.getByRole('status').first()).toContainText(/Chargement|Placez|Démarrage|Regardez|Rapprochez|Centrez/, { timeout: 60000 });
+  await expect(page.locator('.side')).toHaveCount(0);
+});

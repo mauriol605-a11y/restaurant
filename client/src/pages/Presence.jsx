@@ -3,7 +3,9 @@ import { api } from '../api.js';
 import { useLive } from '../useLive.js';
 import { Icon } from '../components.jsx';
 import { ROLE_LABEL } from '../roles.js';
+import { Link } from 'react-router-dom';
 import AdminLayout from './AdminLayout.jsx';
+import FaceModal from './FaceModal.jsx';
 
 const hm = (d) => d ? new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
 const dur = (m) => `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
@@ -18,6 +20,15 @@ export default function Presence() {
   const [week, setWeek] = useState(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState('');
+  const [enroll, setEnroll] = useState(null); // personne dont on enregistre le visage
+  const [consent, setConsent] = useState(false);
+  const [photos, setPhotos] = useState(null);
+  const saveFace = async (payload) => {
+    try { await api(`/face/enroll/${enroll.id}`, { method: 'POST', auth: true, body: { ...payload, consent: true } }); setEnroll(null); setConsent(false); load(); }
+    catch (e) { setEnroll(null); setConsent(false); setErr(e.message); }
+  };
+  const eraseFace = async (p) => { if (!confirm(`Effacer le visage enregistré de ${p.name} ?`)) return; try { await api(`/face/${p.id}`, { method: 'DELETE', auth: true }); load(); } catch (e) { setErr(e.message); } };
+  const showPhotos = async (p) => { try { setPhotos({ name: p.name, list: await api(`/attendance/photos?userId=${p.id}&date=${day}`, { auth: true }) }); } catch (e) { setErr(e.message); } };
   const load = useCallback(() => {
     api(`/attendance?date=${day}`, { auth: true }).then(setData).catch(e => setErr(e.message));
     api(`/attendance/week?to=${day}`, { auth: true }).then(setWeek).catch(() => {});
@@ -42,6 +53,7 @@ export default function Presence() {
   return (
     <AdminLayout active="presence" title="Présence du personnel" subtitle="Qui est là, à quelle heure chacun est arrivé et reparti. Chaque employé pointe depuis son menu.">
       {err && <div className="err" role="alert">{err}</div>}
+      <div className="fbanner"><Icon name="shield" size={22} /><div><b>Pointage par reconnaissance faciale</b><span>Enregistrez le visage de chaque employé devant lui. Ensuite, il pointe en se plaçant devant l'écran de la borne : le visage est comparé, et un petit contrôle (clignement ou mouvement de tête) bloque les photos.</span></div><Link to="/pointage" className="act-btn primary"><Icon name="user" size={18} />Ouvrir la borne</Link></div>
       <div className="pday">
         <button className="ico-btn" aria-label="Jour précédent" onClick={() => setDay(shiftDay(day, -1))}><Icon name="left" size={20} /></button>
         <div className="pday-l"><b>{isToday ? "Aujourd'hui" : label(day)}</b>{isToday && <span className="mute">{label(day)}</span>}</div>
@@ -64,6 +76,7 @@ export default function Presence() {
               {p.minutes > 0 && <small className="mute">{dur(p.minutes)} travaillées{p.manual ? ' · saisie manuelle' : ''}</small>}
             </div>
             <span className={'pst ' + cls}>{txt}{p.late && p.status !== 'present' ? ' · en retard' : ''}{p.late && p.status === 'present' ? ' · arrivé en retard' : ''}</span>
+            <div className="pface"><span className={'pchip ' + (p.face ? 'on' : '')}><Icon name="shield" size={14} />{p.face ? 'Visage enregistré' : 'Visage non enregistré'}</span>{p.viaFace && <span className="pchip on">Pointé par le visage</span>}<button className="tlink" onClick={() => { setConsent(false); setEnroll(p); }}>{p.face ? 'Refaire le visage' : 'Enregistrer le visage'}</button>{p.face && <button className="tlink danger" onClick={() => eraseFace(p)}>Effacer</button>}{p.photos > 0 && <button className="tlink" onClick={() => showPhotos(p)}>Voir les photos ({p.photos})</button>}</div>
             {isToday && <button className="btn sm line pbtn" disabled={busy === p.id} onClick={() => toggle(p)}>{p.status === 'present' ? 'Marquer le départ' : 'Marquer présent'}</button>}
           </div>); })}
       </div>
@@ -76,6 +89,16 @@ export default function Presence() {
           </table>
         </div>
       </>}
+      {enroll && <FaceModal title={`Visage de ${enroll.name}`} mode="enroll" hold={!consent} onResult={saveFace} onClose={() => { setEnroll(null); setConsent(false); }}>
+        <label className="consent"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} /><span>{enroll.name} a été informé(e) et accepte que son visage soit utilisé pour contrôler ses pointages. Seul un gabarit chiffré en nombres est conservé, pas sa photo. Elle ou il peut demander l'effacement à tout moment.</span></label>
+        {consent ? <div className="mute" style={{ fontSize: 14 }}>Placez {enroll.name} devant la caméra, seul(e) dans l'image, dans un endroit bien éclairé.</div> : <div className="warnbox">Cochez la case pour commencer.</div>}
+      </FaceModal>}
+      {photos && <div className="modal" onClick={() => setPhotos(null)}><div className="box pw-box" role="dialog" aria-label="Photos de pointage" onClick={e => e.stopPropagation()}>
+        <h2 className="h" style={{ margin: 0, fontSize: 22 }}>Preuves de pointage · {photos.name}</h2>
+        {!photos.list.length && <div className="mute">Aucune photo ce jour-là.</div>}
+        <div className="pph">{photos.list.map(x => <figure key={x.id}>{x.thumb ? <img src={x.thumb} alt={`${photos.name}, pointage de ${hm(x.start)}`} /> : <div className="nophoto">Pas de photo</div>}<figcaption>{hm(x.start)}{x.end ? ` → ${hm(x.end)}` : ''}<small>{x.method === 'visage' ? `Visage${x.score != null ? ` · distance ${x.score}` : ''}` : x.method === 'manuel' ? `Saisi par ${x.by}` : 'Pointage simple'}</small></figcaption></figure>)}</div>
+        <button className="btn line sm" onClick={() => setPhotos(null)}>Fermer</button>
+      </div></div>}
     </AdminLayout>
   );
 }

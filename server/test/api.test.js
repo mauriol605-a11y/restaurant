@@ -639,3 +639,75 @@ test('présence : un retard est signalé quand l\'horaire prévu est dépassé',
   assert.equal(p.status, 'absent'); assert.equal(p.late, true, 'prévu depuis minuit, jamais pointé');
   await Shift.deleteMany({ user: u._id, date: localDay() });
 });
+
+// ---------- Reconnaissance faciale ----------
+const vec = (seed, noise = 0) => Array.from({ length: 128 }, (_, i) => Math.sin(seed * 7.13 + i * 1.7) * 0.3 + (noise ? Math.sin(i * 12.9 + noise * 31.7) * noise : 0));
+
+test('visage : enrôlement par le gérant (consentement, cohérence, doublon refusé), effacement', async () => {
+  const staffList = (await api('GET', '/api/face/status', null, gerantToken)).data;
+  const serveur = staffList.find(x => x.role === 'salle'), chef = staffList.find(x => x.role === 'cuisine');
+  assert.equal(serveur.enrolled, false);
+  const ds = [vec(1, .01), vec(1, .02), vec(1, .03)];
+  assert.equal((await api('POST', `/api/face/enroll/${serveur.id}`, { descriptors: ds }, gerantToken)).status, 400, 'sans consentement');
+  assert.equal((await api('POST', `/api/face/enroll/${serveur.id}`, { descriptors: ds, consent: true }, staffToken)).status, 403, 'réservé au gérant');
+  assert.equal((await api('POST', `/api/face/enroll/${serveur.id}`, { descriptors: [vec(1), vec(9), vec(20)], consent: true }, gerantToken)).status, 400, 'captures de personnes différentes');
+  assert.equal((await api('POST', `/api/face/enroll/${serveur.id}`, { descriptors: [[1, 2]], consent: true }, gerantToken)).status, 400);
+  assert.equal((await api('POST', `/api/face/enroll/${serveur.id}`, { descriptors: ds, consent: true }, gerantToken)).status, 201);
+  const dup = await api('POST', `/api/face/enroll/${chef.id}`, { descriptors: [vec(1, .015), vec(1, .025), vec(1, .035)], consent: true }, gerantToken);
+  assert.equal(dup.status, 409, 'même visage sous un autre compte');
+  assert.equal((await api('POST', `/api/face/enroll/${chef.id}`, { descriptors: [vec(5, .01), vec(5, .02), vec(5, .03)], consent: true }, gerantToken)).status, 201);
+  assert.equal((await api('GET', '/api/face/status', null, gerantToken)).data.filter(x => x.enrolled).length >= 2, true);
+});
+
+test('visage : la borne reconnaît la bonne personne, refuse l\'inconnu, exige la présence réelle', async () => {
+  const mk = async (email, role) => { await api('POST', '/api/users', { name: 'Borne', email, role, password: PW }, rootToken); return login(email); };
+  const borne = await mk('borne@test.bj', 'borne');
+  const staffList = (await api('GET', '/api/face/status', null, gerantToken)).data;
+  const serveur = staffList.find(x => x.role === 'salle');
+  const thumb = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+  const { Attendance: Att } = await import('../src/models.js');
+  await Att.deleteMany({ user: serveur.id });
+  const noLive = await api('POST', '/api/attendance/face', { descriptors: [vec(1, .02)], thumb }, borne);
+  assert.equal(noLive.status, 400, 'sans contrôle de présence réelle');
+  const stranger = await api('POST', '/api/attendance/face', { descriptors: [vec(77, .02)], liveness: true }, borne);
+  assert.equal(stranger.status, 403); assert.match(stranger.data.error, /non reconnu/);
+  const ok = await api('POST', '/api/attendance/face', { descriptors: [vec(1, .04), vec(1, .045)], liveness: true, thumb }, borne);
+  assert.equal(ok.status, 200); assert.equal(ok.data.name, serveur.name); assert.equal(ok.data.kind, 'arrivée');
+  const again = await api('POST', '/api/attendance/face', { descriptors: [vec(1, .04)], liveness: true }, borne);
+  assert.equal(again.data.kind, 'déjà', 'double passage immédiat ignoré');
+  const photos = (await api('GET', `/api/attendance/photos?userId=${serveur.id}`, null, gerantToken)).data;
+  assert.equal(photos.length, 1); assert.equal(photos[0].method, 'visage'); assert.ok(photos[0].thumb);
+  const list = (await api('GET', '/api/attendance', null, gerantToken)).data.people.find(x => x.id === serveur.id);
+  assert.equal(list.status, 'present'); assert.equal(list.viaFace, true); assert.equal(list.face, true);
+  // la borne ne donne accès à rien d'autre
+  assert.equal((await api('GET', '/api/orders', null, borne)).status, 403);
+  assert.equal((await api('GET', '/api/reports', null, borne)).status, 403);
+  // une borne ne peut pas pointer sans visage enregistré pour tous : ici le chef n'a pas posé son visage
+  assert.equal((await api('POST', '/api/attendance/face/self', { descriptors: [vec(1, .02)], liveness: true }, staffToken)).status, 200, 'le serveur peut pointer lui-même avec son visage');
+});
+
+test('visage : pointage simple refusé si le visage est enregistré ; usurpation refusée', async () => {
+  const strict = await api('POST', '/api/attendance/punch', null, staffToken);
+  assert.equal(strict.status, 403); assert.equal(strict.data.needFace, true);
+  // le chef (cuisine) présente le visage du serveur sur son propre compte : refusé
+  const spoof = await api('POST', '/api/attendance/face/self', { descriptors: [vec(1, .02)], liveness: true }, cuisineToken);
+  assert.equal(spoof.status, 403);
+  // pas de visage enregistré + FACE_REQUIRED
+  const { FaceTemplate, User } = await import('../src/models.js');
+  const u = await User.findOne({ role: 'cuisine' }); await FaceTemplate.deleteOne({ user: u._id });
+  process.env.FACE_REQUIRED = 'true';
+  try { assert.equal((await api('POST', '/api/attendance/punch', null, cuisineToken)).data.needEnroll, true); } finally { process.env.FACE_REQUIRED = 'false'; }
+  assert.equal((await api('POST', '/api/attendance/punch', null, cuisineToken)).status, 200, 'sans visage ni exigence : pointage simple possible');
+  const log = (await api('GET', '/api/audit?limit=100', null, gerantToken)).data;
+  assert.ok(log.some(l => l.action === 'pointage visage refusé'));
+});
+
+test('visage : les petites photos de preuve sont effacées après FACE_PHOTO_DAYS, les heures restent', async () => {
+  const { purgeFacePhotos } = await import('../src/privacy.js');
+  const { Attendance } = await import('../src/models.js');
+  assert.equal(await purgeFacePhotos(30), 0, 'rien de récent n\'est effacé');
+  const n = await purgeFacePhotos(30, Date.now() + 40 * 86400000);
+  assert.ok(n >= 1);
+  assert.equal(await Attendance.countDocuments({ thumb: { $exists: true } }), 0);
+  assert.ok(await Attendance.countDocuments() >= 1);
+});

@@ -12,7 +12,7 @@ export async function api(path, { method = 'GET', body, auth } = {}) {
   const data = await r.json().catch(() => ({}));
   // Session expirée : retour direct à la connexion, sans afficher de message technique.
   if (r.status === 401 && auth) { setStaff(null); window.location.replace('/staff'); return new Promise(() => {}); }
-  if (!r.ok) throw new Error(t(data.error || 'Erreur réseau'));
+  if (!r.ok) { const e = new Error(t(data.error || 'Erreur réseau')); e.needFace = data.needFace; e.needEnroll = data.needEnroll; e.status = r.status; throw e; }
   return data;
 }
 

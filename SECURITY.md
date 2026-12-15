@@ -20,3 +20,13 @@
 
 ## Signaler une faille
 Écrivez au responsable du site (adresse à renseigner) avec les étapes pour reproduire. Ne testez pas sur les données réelles des clients.
+
+## Pointage par reconnaissance faciale (données biométriques)
+
+- Le navigateur calcule un **gabarit de 128 nombres** à partir de la caméra ; la photo n'est pas utilisée pour comparer et le flux vidéo n'est jamais envoyé.
+- L'enregistrement du visage se fait **uniquement par le gérant, devant l'employé**, avec une case de **consentement** obligatoire. Un même visage ne peut pas être enregistré sous deux comptes.
+- Le pointage demande un contrôle de présence réelle (2 clignements ou un mouvement de tête) : il dissuade la photo ou l'écran, mais n'arrête pas une vidéo rejouée. La borne doit rester à un endroit surveillé.
+- Une petite vignette (112 px) est gardée comme preuve pendant `FACE_PHOTO_DAYS` jours (30 par défaut) puis effacée automatiquement ; les heures restent.
+- Effacement à tout moment : bouton « Effacer » sur la page Présence (aussi supprimé avec le compte). Les refus de pointage sont inscrits au journal.
+- Réglages : `FACE_THRESHOLD`, `FACE_MARGIN`, `FACE_STRICT`, `FACE_REQUIRED`, `FACE_PHOTO_DAYS` (voir `.env.example`).
+- La caméra exige **HTTPS** (sauf `localhost`). À déclarer à l'autorité de protection des données avant la mise en service réelle.

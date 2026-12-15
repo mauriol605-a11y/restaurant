@@ -6,7 +6,7 @@ const userSchema = new Schema({
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   passwordHash: { type: String, required: true },
-  role: { type: String, enum: ['cuisine', 'salle', 'gerant', 'superadmin'], required: true },
+  role: { type: String, enum: ['cuisine', 'salle', 'gerant', 'superadmin', 'borne'], required: true },
   active: { type: Boolean, default: true },
   tokenVersion: { type: Number, default: 0 },
   totpSecret: String,
@@ -102,9 +102,12 @@ const shiftSchema = new Schema({ user: { type: Schema.Types.ObjectId, ref: 'User
 shiftSchema.index({ date: 1, user: 1 });
 
 // Présence du personnel : un enregistrement par période (arrivée -> départ). Sans départ = présent.
-const attendanceSchema = new Schema({ user: { type: Schema.Types.ObjectId, ref: 'User', required: true }, userName: String, role: String, day: { type: String, required: true }, start: { type: Date, required: true }, end: Date, method: { type: String, default: 'pointage' }, by: String }, { timestamps: true });
+const attendanceSchema = new Schema({ user: { type: Schema.Types.ObjectId, ref: 'User', required: true }, userName: String, role: String, day: { type: String, required: true }, start: { type: Date, required: true }, end: Date, method: { type: String, default: 'pointage' }, by: String, thumb: String, score: Number }, { timestamps: true });
 attendanceSchema.index({ day: 1, user: 1 });
 attendanceSchema.index({ user: 1, end: 1 });
+
+// Gabarit facial : vecteurs de 128 nombres (jamais la photo). Enregistré par le gérant devant l'employé.
+const faceSchema = new Schema({ user: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true }, descriptors: [[Number]], enrolledBy: String }, { timestamps: true });
 
 // Abonnements aux notifications (liés à une commande, effacés après 2 jours).
 const pushSchema = new Schema({ order: { type: Schema.Types.ObjectId, index: true }, endpoint: String, sub: Schema.Types.Mixed, expireAt: { type: Date, expires: 0 } });
@@ -121,6 +124,7 @@ export const ErrorLog = model('ErrorLog', errorSchema);
 export const Setting = model('Setting', settingSchema);
 export const Shift = model('Shift', shiftSchema);
 export const Attendance = model('Attendance', attendanceSchema);
+export const FaceTemplate = model('FaceTemplate', faceSchema);
 export const PushSub = model('PushSub', pushSchema);
 export const Counter = model('Counter', counterSchema);
 
