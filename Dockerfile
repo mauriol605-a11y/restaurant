@@ -1,5 +1,5 @@
 # --- Construction de l'interface ---
-FROM node:22-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY server/package.json server/
@@ -9,7 +9,7 @@ COPY . .
 RUN npm run build
 
 # --- Image finale : API + interface compilée ---
-FROM node:22-alpine
+FROM node:26-alpine
 ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json package-lock.json ./
