@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import QRCode from 'qrcode';
 import mongoose from 'mongoose';
 import helmet from 'helmet';
-import { User, Dish, Order, Call, Counter, Audit, Setting, Shift, nextOrderNumber, localDay, TABLE_COUNT } from './models.js';
+import { User, Dish, Order, Call, Counter, Audit, Setting, Shift, Attendance, nextOrderNumber, localDay, TABLE_COUNT } from './models.js';
 import * as push from './push.js';
 import { recordError } from './alerts.js';
 import { ErrorLog } from './models.js';
@@ -761,6 +761,78 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
     if (!s) return bad(res, 'Horaire introuvable', 404);
     audit(req, 'horaire supprimé', `${s.userName} ${s.date}`);
     res.json({ ok: true });
+  }));
+
+  // ---------- Présence du personnel ----------
+  // Chaque employé pointe son arrivée et son départ ; le gérant et le super admin voient qui est présent.
+  // Une présence restée ouverte la veille est clôturée à 23:59 de son jour.
+  const closeStale = async () => {
+    const today = localDay();
+    const stale = await Attendance.find({ end: null, day: { $lt: today } });
+    for (const r of stale) { const e = new Date(r.day + 'T23:59:00'); r.end = e > r.start ? e : r.start; r.by = (r.by || '') + ' (clôturé automatiquement)'; await r.save(); }
+  };
+  const minutesOf = (r) => Math.max(0, Math.round(((r.end || new Date()) - r.start) / 60000));
+  const stateOf = async (userId) => {
+    const open = await Attendance.findOne({ user: userId, end: null }).sort({ start: -1 });
+    return { present: !!open, since: open?.start || null };
+  };
+  const punch = async (u, by, method) => {
+    await closeStale();
+    const open = await Attendance.findOne({ user: u._id, end: null }).sort({ start: -1 });
+    let kind;
+    if (open) { open.end = new Date(); await open.save(); kind = 'départ'; }
+    else { await Attendance.create({ user: u._id, userName: u.name, role: u.role, day: localDay(), start: new Date(), method, by }); kind = 'arrivée'; }
+    emit('presence:updated', { user: u.id, kind });
+    return kind;
+  };
+  app.get('/api/attendance/me', staff, wrap(async (req, res) => { await closeStale(); res.json(await stateOf(req.user.id)); }));
+  app.post('/api/attendance/punch', staff, wrap(async (req, res) => {
+    const u = await User.findById(req.user.id);
+    if (!u || !u.active) return bad(res, 'Compte introuvable', 404);
+    const kind = await punch(u, u.name, 'pointage');
+    audit(req, 'pointage ' + kind, u.name);
+    res.json({ kind, ...(await stateOf(u._id)) });
+  }));
+  // Le gérant corrige un oubli : arrivée ou départ saisi pour quelqu'un d'autre.
+  app.post('/api/attendance/:userId/punch', manager, wrap(async (req, res) => {
+    if (!validId(req.params.userId)) return bad(res, 'Employé introuvable', 404);
+    const u = await User.findById(req.params.userId);
+    if (!u || u.role === 'superadmin') return bad(res, 'Employé introuvable', 404);
+    const kind = await punch(u, req.user.name, 'manuel');
+    audit(req, 'pointage ' + kind + ' (saisi par ' + req.user.name + ')', u.name);
+    res.json({ kind, ...(await stateOf(u._id)) });
+  }));
+  app.get('/api/attendance', manager, wrap(async (req, res) => {
+    await closeStale();
+    const day = dayOk(req.query.date) ? req.query.date : localDay();
+    const [users, recs, shifts] = await Promise.all([
+      User.find({ active: true, role: { $ne: 'superadmin' } }).sort({ name: 1 }),
+      Attendance.find({ day }).sort({ start: 1 }),
+      Shift.find({ date: day }).sort({ start: 1 })
+    ]);
+    const nowHM = new Date().toTimeString().slice(0, 5), isToday = day === localDay();
+    const grace = Number(process.env.LATE_GRACE_MINUTES || 10);
+    const plus = (hm, n) => { const [h, mi] = hm.split(':').map(Number); const t = h * 60 + mi + n; return String(Math.floor(t / 60) % 24).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
+    const people = users.map(u => {
+      const r = recs.filter(x => String(x.user) === String(u._id));
+      const sh = shifts.filter(x => String(x.user) === String(u._id));
+      const open = r.find(x => !x.end);
+      const first = r[0];
+      let status = 'absent';
+      if (open) status = 'present'; else if (r.length) status = 'parti';
+      else if (sh.length && (!isToday || nowHM < plus(sh[0].start, grace))) status = sh.length && isToday ? 'attendu' : 'absent';
+      const late = !!(first && sh.length && new Date(first.start).toTimeString().slice(0, 5) > plus(sh[0].start, grace)) || (status === 'absent' && isToday && sh.length > 0 && nowHM >= plus(sh[0].start, grace));
+      return { id: u.id, name: u.name, role: u.role, status, late, since: open?.start || null, firstIn: first?.start || null, lastOut: r.filter(x => x.end).pop()?.end || null, minutes: r.reduce((s, x) => s + minutesOf(x), 0), shifts: sh.map(s => ({ start: s.start, end: s.end })), lastLoginAt: u.lastLoginAt || null, manual: r.some(x => x.method === 'manuel') };
+    });
+    res.json({ day, people, present: people.filter(p => p.status === 'present').length, late: people.filter(p => p.late).length, planned: people.filter(p => p.shifts.length).length });
+  }));
+  // Heures de la semaine : minutes travaillées par personne et par jour.
+  app.get('/api/attendance/week', manager, wrap(async (req, res) => {
+    await closeStale();
+    const to = dayOk(req.query.to) ? req.query.to : localDay();
+    const days = Array.from({ length: 7 }, (_, i) => localDay(new Date(new Date(to + 'T12:00').getTime() - (6 - i) * 864e5)));
+    const [users, recs] = await Promise.all([User.find({ active: true, role: { $ne: 'superadmin' } }).sort({ name: 1 }), Attendance.find({ day: { $in: days } })]);
+    res.json({ days, people: users.map(u => ({ id: u.id, name: u.name, role: u.role, minutes: days.map(d => recs.filter(r => String(r.user) === String(u._id) && r.day === d).reduce((s, r) => s + minutesOf(r), 0)) })) });
   }));
 
   // Commandes « à confirmer » que personne n'a confirmées à temps : annulées automatiquement (PENDING_MINUTES, 10 par défaut).

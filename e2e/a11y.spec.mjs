@@ -26,7 +26,7 @@ test('pages client', async ({ page }) => {
 });
 
 for (const [email, paths] of [
-  ['gerant@e2e.test', ['/staff/cuisine', '/staff/salle', '/staff/gerant', '/staff/gerant/carte', '/staff/gerant/rapports', '/staff/gerant/journal', '/staff/gerant/tables', '/staff/gerant/qr', '/staff/gerant/horaires', '/staff/aide']],
+  ['gerant@e2e.test', ['/staff/cuisine', '/staff/salle', '/staff/gerant', '/staff/gerant/carte', '/staff/gerant/rapports', '/staff/gerant/journal', '/staff/gerant/presence', '/staff/gerant/tables', '/staff/gerant/qr', '/staff/gerant/horaires', '/staff/aide']],
   [ROOT.email, ['/staff/admin']]
 ]) {
   test('pages du personnel ' + email, async ({ page }) => {

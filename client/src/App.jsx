@@ -23,6 +23,7 @@ import Accounts from './pages/Accounts.jsx';
 import Receipt from './pages/Receipt.jsx';
 import TablesAdmin from './pages/TablesAdmin.jsx';
 import Shifts from './pages/Shifts.jsx';
+import Presence from './pages/Presence.jsx';
 import Help from './pages/Help.jsx';
 
 function Guard({ roles, children }) {
@@ -57,6 +58,8 @@ export default function App() {
         <Route path="/staff/gerant/qr" element={<Guard roles={['gerant']}><Qr /></Guard>} />
         <Route path="/staff/gerant/tables" element={<Guard roles={['gerant']}><TablesAdmin /></Guard>} />
         <Route path="/staff/gerant/horaires" element={<Guard roles={['gerant']}><Shifts /></Guard>} />
+
+        <Route path="/staff/gerant/presence" element={<Guard roles={['gerant']}><Presence /></Guard>} />
         <Route path="/staff/aide" element={<Guard roles={['cuisine', 'salle', 'gerant']}><Help /></Guard>} />
         <Route path="/staff/admin" element={<Guard roles={['superadmin']}><Accounts /></Guard>} />
         <Route path="/presentation" element={<Navigate to="/" replace />} />

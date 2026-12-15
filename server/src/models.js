@@ -101,6 +101,11 @@ const settingSchema = new Schema({ _id: String, value: Schema.Types.Mixed, list:
 const shiftSchema = new Schema({ user: { type: Schema.Types.ObjectId, ref: 'User', required: true }, userName: String, role: String, date: { type: String, required: true }, start: { type: String, required: true }, end: { type: String, required: true }, note: { type: String, default: '' } }, { timestamps: true });
 shiftSchema.index({ date: 1, user: 1 });
 
+// Présence du personnel : un enregistrement par période (arrivée -> départ). Sans départ = présent.
+const attendanceSchema = new Schema({ user: { type: Schema.Types.ObjectId, ref: 'User', required: true }, userName: String, role: String, day: { type: String, required: true }, start: { type: Date, required: true }, end: Date, method: { type: String, default: 'pointage' }, by: String }, { timestamps: true });
+attendanceSchema.index({ day: 1, user: 1 });
+attendanceSchema.index({ user: 1, end: 1 });
+
 // Abonnements aux notifications (liés à une commande, effacés après 2 jours).
 const pushSchema = new Schema({ order: { type: Schema.Types.ObjectId, index: true }, endpoint: String, sub: Schema.Types.Mixed, expireAt: { type: Date, expires: 0 } });
 
@@ -115,6 +120,7 @@ export const RateHit = model('RateHit', rateSchema);
 export const ErrorLog = model('ErrorLog', errorSchema);
 export const Setting = model('Setting', settingSchema);
 export const Shift = model('Shift', shiftSchema);
+export const Attendance = model('Attendance', attendanceSchema);
 export const PushSub = model('PushSub', pushSchema);
 export const Counter = model('Counter', counterSchema);
 

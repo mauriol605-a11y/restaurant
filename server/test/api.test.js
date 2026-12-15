@@ -603,3 +603,39 @@ test('temps réel partagé : un événement émis par un serveur atteint les éc
   assert.equal(echo.length, 1, 'pas de doublon sur le serveur d\'origine');
   onA.close(); onB.close(); A.relay.close(); B.relay.close(); A.s.close(); B.s.close();
 });
+
+
+test('présence : pointage arrivée/départ, vue du gérant, correction manuelle, semaine', async () => {
+  const me0 = (await api('GET', '/api/attendance/me', null, staffToken)).data;
+  assert.equal(me0.present, false);
+  const a = await api('POST', '/api/attendance/punch', null, staffToken);
+  assert.equal(a.data.kind, 'arrivée'); assert.equal(a.data.present, true);
+  const list = (await api('GET', '/api/attendance', null, gerantToken)).data;
+  const p = list.people.find(x => x.role === 'salle');
+  assert.equal(p.status, 'present'); assert.ok(list.present >= 1);
+  assert.equal((await api('GET', '/api/attendance', null, staffToken)).status, 403, 'réservé au gérant');
+  const b = await api('POST', '/api/attendance/punch', null, staffToken);
+  assert.equal(b.data.kind, 'départ'); assert.equal(b.data.present, false);
+  // le gérant pointe quelqu'un qui a oublié
+  const m = await api('POST', `/api/attendance/${p.id}/punch`, null, gerantToken);
+  assert.equal(m.data.kind, 'arrivée');
+  assert.equal((await api('POST', `/api/attendance/${p.id}/punch`, null, staffToken)).status, 403);
+  const after = (await api('GET', '/api/attendance', null, rootToken)).data.people.find(x => x.id === p.id);
+  assert.equal(after.status, 'present'); assert.equal(after.manual, true);
+  await api('POST', `/api/attendance/${p.id}/punch`, null, gerantToken); // départ
+  const week = (await api('GET', '/api/attendance/week', null, gerantToken)).data;
+  assert.equal(week.days.length, 7); assert.ok(week.people.find(x => x.id === p.id).minutes.length === 7);
+  const log = (await api('GET', '/api/audit?limit=50', null, gerantToken)).data;
+  assert.ok(log.some(l => /^pointage arrivée/.test(l.action)));
+});
+
+test('présence : un retard est signalé quand l\'horaire prévu est dépassé', async () => {
+  const { Attendance, Shift, User, localDay } = await import('../src/models.js');
+  const u = await User.findOne({ role: 'cuisine' });
+  await Attendance.deleteMany({ user: u._id });
+  await Shift.deleteMany({ user: u._id, date: localDay() });
+  await Shift.create({ user: u._id, userName: u.name, role: 'cuisine', date: localDay(), start: '00:00', end: '23:59' });
+  const p = (await api('GET', '/api/attendance', null, gerantToken)).data.people.find(x => x.id === u.id);
+  assert.equal(p.status, 'absent'); assert.equal(p.late, true, 'prévu depuis minuit, jamais pointé');
+  await Shift.deleteMany({ user: u._id, date: localDay() });
+});

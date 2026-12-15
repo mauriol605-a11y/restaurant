@@ -1,0 +1,81 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { api } from '../api.js';
+import { useLive } from '../useLive.js';
+import { Icon } from '../components.jsx';
+import { ROLE_LABEL } from '../roles.js';
+import AdminLayout from './AdminLayout.jsx';
+
+const hm = (d) => d ? new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
+const dur = (m) => `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
+const ymd = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const shiftDay = (s, n) => ymd(new Date(new Date(s + 'T12:00').getTime() + n * 864e5));
+const label = (s) => new Date(s + 'T12:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+const STATUS = { present: ['Présent', 'ok'], parti: ['Parti', 'gone'], attendu: ['Attendu', 'wait'], absent: ['Absent', 'no'] };
+
+export default function Presence() {
+  const [day, setDay] = useState(() => ymd(new Date()));
+  const [data, setData] = useState(null);
+  const [week, setWeek] = useState(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState('');
+  const load = useCallback(() => {
+    api(`/attendance?date=${day}`, { auth: true }).then(setData).catch(e => setErr(e.message));
+    api(`/attendance/week?to=${day}`, { auth: true }).then(setWeek).catch(() => {});
+  }, [day]);
+  useEffect(() => { load(); const t = setInterval(load, 60000); return () => clearInterval(t); }, [load]);
+  useLive({ staff: true }, { 'presence:updated': load, connect: load });
+  const isToday = day === ymd(new Date());
+  const toggle = async (p) => {
+    const act = p.status === 'present' ? 'le départ' : 'l\'arrivée';
+    if (!confirm(`Enregistrer ${act} de ${p.name} maintenant ?`)) return;
+    setBusy(p.id);
+    try { await api(`/attendance/${p.id}/punch`, { method: 'POST', auth: true }); load(); } catch (e) { setErr(e.message); } finally { setBusy(''); }
+  };
+  const people = data?.people || [];
+  const total = people.reduce((s, p) => s + p.minutes, 0);
+  const stats = [
+    ['Présents maintenant', data ? data.present : '–', 't', 'check'],
+    ['Horaires prévus', data ? data.planned : '–', 'b', 'calendar'],
+    ['Retards / absences', data ? data.late : '–', 'p', 'alert'],
+    ['Heures du jour', data ? dur(total) : '–', 'o', 'clock']
+  ];
+  return (
+    <AdminLayout active="presence" title="Présence du personnel" subtitle="Qui est là, à quelle heure chacun est arrivé et reparti. Chaque employé pointe depuis son menu.">
+      {err && <div className="err" role="alert">{err}</div>}
+      <div className="pday">
+        <button className="ico-btn" aria-label="Jour précédent" onClick={() => setDay(shiftDay(day, -1))}><Icon name="left" size={20} /></button>
+        <div className="pday-l"><b>{isToday ? "Aujourd'hui" : label(day)}</b>{isToday && <span className="mute">{label(day)}</span>}</div>
+        <button className="ico-btn" aria-label="Jour suivant" disabled={isToday} onClick={() => setDay(shiftDay(day, 1))}><Icon name="right" size={20} /></button>
+        {!isToday && <button className="act-btn" onClick={() => setDay(ymd(new Date()))}>Aujourd'hui</button>}
+      </div>
+      <div className="jstats">{stats.map(([l, v, t, ic]) => <div key={l} className="jstat"><span className={'kp-ic ' + t}><Icon name={ic} size={20} /></span><div><span className="lbl">{l}</span><b className="h">{v}</b></div></div>)}</div>
+      <div className="panel jpanel">
+        {!data && !err && <div className="mute jempty">Chargement…</div>}
+        {data && !people.length && <div className="mute jempty">Aucun employé. Créez les comptes dans « Comptes du personnel ».</div>}
+        {people.map(p => { const [txt, cls] = STATUS[p.status]; return (
+          <div key={p.id} className="pline">
+            <span className={'av pav ' + cls} aria-hidden="true">{p.name.trim().charAt(0).toUpperCase()}</span>
+            <div className="pmain">
+              <b>{p.name}</b>
+              <span className="mute">{ROLE_LABEL[p.role] || p.role}{p.shifts.length > 0 && ` · prévu ${p.shifts.map(s => `${s.start}–${s.end}`).join(', ')}`}</span>
+            </div>
+            <div className="ptimes">
+              {p.firstIn ? <span>Arrivé <b>{hm(p.firstIn)}</b>{p.lastOut && p.status !== 'present' ? <> · parti <b>{hm(p.lastOut)}</b></> : null}</span> : <span className="mute">{p.lastLoginAt ? `Dernière connexion ${new Date(p.lastLoginAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} ${hm(p.lastLoginAt)}` : 'Jamais connecté'}</span>}
+              {p.minutes > 0 && <small className="mute">{dur(p.minutes)} travaillées{p.manual ? ' · saisie manuelle' : ''}</small>}
+            </div>
+            <span className={'pst ' + cls}>{txt}{p.late && p.status !== 'present' ? ' · en retard' : ''}{p.late && p.status === 'present' ? ' · arrivé en retard' : ''}</span>
+            {isToday && <button className="btn sm line pbtn" disabled={busy === p.id} onClick={() => toggle(p)}>{p.status === 'present' ? 'Marquer le départ' : 'Marquer présent'}</button>}
+          </div>); })}
+      </div>
+      {week && <>
+        <h2 className="jdh">Heures sur 7 jours</h2>
+        <div className="panel" style={{ overflowX: 'auto' }}>
+          <table className="tbl-staff">
+            <thead><tr><th>Employé</th>{week.days.map(d => <th key={d}>{new Date(d + 'T12:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' })}</th>)}<th>Total</th></tr></thead>
+            <tbody>{week.people.map(p => <tr key={p.id}><td>{p.name}</td>{p.minutes.map((m, i) => <td key={i} className={m ? '' : 'mute'}>{m ? dur(m) : '–'}</td>)}<td><b>{dur(p.minutes.reduce((a, b) => a + b, 0))}</b></td></tr>)}</tbody>
+          </table>
+        </div>
+      </>}
+    </AdminLayout>
+  );
+}

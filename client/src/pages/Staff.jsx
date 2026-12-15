@@ -4,6 +4,8 @@ import { getStaff, logout } from '../api.js';
 import { Logo, Icon } from '../components.jsx';
 import { home, ROLE_LABEL } from '../roles.js';
 import PasswordButton from './PasswordButton.jsx';
+import { useAlarm, stopAlarm } from '../alerts.js';
+import PunchButton from './PunchButton.jsx';
 
 export const mins = (d) => Math.max(0, Math.floor((Date.now() - new Date(d)) / 1000));
 export const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -12,6 +14,7 @@ export const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${Str
 export function StaffShell({ title, subtitle, tabs, children }) {
   const nav = useNavigate();
   const [menu, setMenu] = useState(false);
+  const alarmMsg = useAlarm();
   const [acct, setAcct] = useState(false);
   const s = getStaff();
   if (!s) { window.location.replace('/staff'); return null; }
@@ -32,6 +35,7 @@ export function StaffShell({ title, subtitle, tabs, children }) {
           </button>
           {menu && <><div className="ws-scrim" onClick={() => setMenu(false)} />
             <div className="ws-menu" role="menu">
+              {s.user.role !== 'superadmin' && <PunchButton className="menu-punch" onDone={() => setMenu(false)} />}
               <button role="menuitem" onClick={() => { setMenu(false); nav('/staff/aide'); }}><Icon name="help" size={18} />Aide</button>
               <button role="menuitem" onClick={() => { setMenu(false); setAcct(true); }}><Icon name="user" size={18} />Mon compte</button>
               <button role="menuitem" onClick={out}><Icon name="logout" size={18} />Quitter</button>
@@ -39,6 +43,7 @@ export function StaffShell({ title, subtitle, tabs, children }) {
         </div>
       </header>
       <PasswordButton hideTrigger open={acct} onClose={() => setAcct(false)} />
+      {alarmMsg && <div className="alarm-bar" role="alert"><Icon name="bell" size={26} /><b>{alarmMsg}</b><button onClick={() => stopAlarm()}>Arrêter l'alarme</button></div>}
       <main className="ws-main">
         <div className="ws-head"><h1 className="h">{title}</h1>{subtitle && <p>{subtitle}</p>}</div>
         {children}

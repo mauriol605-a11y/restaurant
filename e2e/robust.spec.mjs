@@ -64,3 +64,40 @@ test('anglais : les noms de plats sont traduits', async ({ browser }) => {
   await expect(page.getByText('Margherita Pizza').first()).toBeVisible({ timeout: 15000 });
   await ctx.close();
 });
+
+test('alarme : une commande à confirmer fait sonner la salle jusqu\'à ce qu\'on l\'arrête', async ({ browser }) => {
+  const salle = await (await browser.newContext({ locale: 'fr-FR' })).newPage();
+  await staffLogin(salle, 'salle@e2e.test');
+  await salle.goto('/staff/salle');
+  await expect(salle.locator('.alarm-bar')).toHaveCount(0);
+  const client = await (await browser.newContext({ locale: 'fr-FR' })).newPage();
+  await customerStart(client, 14, codes[14], 'Alarme Test');
+  await client.getByRole('tab', { name: 'Pâtes' }).click();
+  await client.getByRole('button', { name: /^Ajouter Spaghetti/ }).first().click();
+  const dlg = client.getByRole('dialog');
+  if (await dlg.isVisible({ timeout: 800 }).catch(() => false)) await dlg.getByRole('button', { name: /^Ajouter ·/ }).click();
+  await client.getByRole('link', { name: /Voir mon panier/ }).click();
+  await client.getByRole('button', { name: /Envoyer en cuisine/ }).click();
+  await client.waitForURL('**/espace');
+  const bar = salle.locator('.alarm-bar');
+  await expect(bar).toBeVisible({ timeout: 15000 });
+  await expect(bar).toContainText('Commande à confirmer');
+  await bar.getByRole('button', { name: "Arrêter l'alarme" }).click();
+  await expect(bar).toHaveCount(0);
+});
+
+test('présence : l\'employé pointe, le gérant le voit présent', async ({ browser }) => {
+  const salle = await (await browser.newContext({ locale: 'fr-FR' })).newPage();
+  const gerant = await (await browser.newContext({ locale: 'fr-FR' })).newPage();
+  await staffLogin(salle, 'salle@e2e.test');
+  await salle.goto('/staff/salle');
+  await salle.getByRole('button', { name: /Menu|Serveur Test/ }).first().click();
+  await salle.getByRole('button', { name: 'Pointer mon arrivée' }).click();
+  await staffLogin(gerant, 'gerant@e2e.test');
+  await gerant.goto('/staff/gerant/presence');
+  const row = gerant.locator('.pline', { hasText: 'Serveur Test' });
+  await expect(row).toContainText('Présent');
+  gerant.on('dialog', d => d.accept());
+  await row.getByRole('button', { name: 'Marquer le départ' }).click();
+  await expect(row).toContainText('Parti');
+});

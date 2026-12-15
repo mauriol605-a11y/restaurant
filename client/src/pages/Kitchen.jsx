@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { useLive, useTick } from '../useLive.js';
 import { StaffShell, mins, mmss } from './Staff.jsx';
 import { Icon } from '../components.jsx';
-import { beep, printTicket } from '../alerts.js';
+import { startAlarm, stopAlarm, testAlarm, printTicket } from '../alerts.js';
 
 const LIMIT = 15 * 60; // 15 min = ticket « en retard »
 const STATIONS = [['all', 'Tous'], ['chaud', 'Chaud'], ['froid', 'Froid'], ['dessert', 'Desserts'], ['bar', 'Bar']];
@@ -13,18 +13,20 @@ export default function Kitchen() {
   const [orders, setOrders] = useState([]);
   const [station, setStation] = useState('all');
   const [err, setErr] = useState('');
-  const [sound, setSound] = useState(() => localStorage.getItem('kitchenSound') === '1');
+  const [sound, setSound] = useState(() => localStorage.getItem('kitchenSound') !== '0');
   const soundRef = React.useRef(sound);
   soundRef.current = sound;
-  const toggleSound = () => { const v = !sound; setSound(v); localStorage.setItem('kitchenSound', v ? '1' : '0'); if (v) beep(2); };
+  const toggleSound = () => { const v = !sound; setSound(v); localStorage.setItem('kitchenSound', v ? '1' : '0'); if (v) testAlarm(); else stopAlarm(); };
   const load = useCallback(() => api('/orders?status=new,preparing,ready', { auth: true }).then(setOrders).catch(e => setErr(e.message)), []);
   useEffect(() => { load(); }, [load]);
   useLive({ staff: true }, {
     connect: load,
-    'order:new': (o) => { if (soundRef.current) beep(3); setOrders(a => a.some(x => x._id === o._id) ? a : [...a, o]); },
+    'order:new': (o) => { if (soundRef.current) startAlarm('cuisine', 'Nouvelle commande en cuisine !'); setOrders(a => a.some(x => x._id === o._id) ? a : [...a, o]); },
     'order:updated': (o) => setOrders(a => (o.status === 'served' || o.status === 'cancelled') ? a.filter(x => x._id !== o._id) : a.map(x => x._id === o._id ? o : x))
   });
   useTick(1000);
+  useEffect(() => { if (!orders.some(o => o.status === 'new')) stopAlarm('cuisine'); }, [orders]);
+  useEffect(() => () => stopAlarm('cuisine'), []);
 
   const advance = async (o) => {
     const next = o.status === 'new' ? 'preparing' : 'ready';

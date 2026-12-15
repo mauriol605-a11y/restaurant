@@ -3,7 +3,7 @@ import { api, fcfa } from '../api.js';
 import { useLive } from '../useLive.js';
 import { StaffShell, mins } from './Staff.jsx';
 import { Icon } from '../components.jsx';
-import { beep } from '../alerts.js';
+import { startAlarm, stopAlarm, testAlarm } from '../alerts.js';
 
 const LBL = { libre: 'Libre', confirm: 'À confirmer', prep: 'En cuisine', servir: 'À servir', appel: 'Appel', mange: 'Repas' };
 
@@ -16,7 +16,7 @@ export default function Floor() {
   const [bill, setBill] = useState(null);
   const [sound, setSound] = useState(() => localStorage.getItem('salleSound') !== '0');
   const soundRef = React.useRef(sound); soundRef.current = sound;
-  const toggleSound = () => { const v = !sound; setSound(v); localStorage.setItem('salleSound', v ? '1' : '0'); if (v) beep(2); };
+  const toggleSound = () => { const v = !sound; setSound(v); localStorage.setItem('salleSound', v ? '1' : '0'); if (v) testAlarm(); else stopAlarm(); };
   const load = useCallback(async () => {
     try {
       const [t, o, c] = await Promise.all([api('/floor', { auth: true }), api('/orders?status=pending,new,preparing,ready', { auth: true }), api('/calls', { auth: true })]);
@@ -24,7 +24,7 @@ export default function Floor() {
     } catch (e) { setErr(e.message); }
   }, []);
   useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
-  useLive({ staff: true }, { connect: load, 'order:new': load, 'order:pending': () => { if (soundRef.current) beep(4); load(); }, 'tables:updated': load, 'order:updated': load, 'call:new': load, 'call:updated': load });
+  useLive({ staff: true }, { connect: load, 'order:new': load, 'order:pending': () => { if (soundRef.current) startAlarm('salle', 'Commande à confirmer à une table !'); load(); }, 'tables:updated': load, 'order:updated': load, 'call:new': () => { if (soundRef.current) startAlarm('appel', 'Un client appelle un serveur !'); load(); }, 'call:updated': load });
 
   const serve = async (o) => { try { await api(`/orders/${o._id}/status`, { method: 'PATCH', body: { status: 'served' }, auth: true }); load(); } catch (e) { setErr(e.message); } };
   const cancel = async (o) => {
@@ -46,6 +46,9 @@ export default function Floor() {
   const selCalls = calls.filter(c => c.table === sel);
   const ready = orders.filter(o => o.status === 'ready');
   const pending = orders.filter(o => o.status === 'pending');
+  useEffect(() => { if (!pending.length) stopAlarm('salle'); }, [pending.length]); // eslint-disable-line
+  useEffect(() => { if (!calls.length) stopAlarm('appel'); }, [calls.length]);
+  useEffect(() => () => { stopAlarm('salle'); stopAlarm('appel'); }, []);
   const todo = [...pending.map(o => ({ k: 'p' + o._id, t: `Table ${o.table} : confirmer la commande`, sub: `${o.customerName} · ${mins(o.createdAt) < 60 ? 'à l\'instant' : Math.floor(mins(o.createdAt) / 60) + ' min'}`, ok: false, table: o.table })),
     ...ready.map(o => ({ k: 'o' + o._id, t: `Servir la table ${o.table}`, sub: `prête depuis ${Math.max(1, Math.floor(mins(o.times?.ready || o.updatedAt) / 60))} min`, ok: true, table: o.table })),
     ...calls.map(c => ({ k: 'c' + c._id, t: c.type === 'bill' ? `Table ${c.table} demande l'addition` : `Table ${c.table} appelle un serveur`, sub: c.customerName || '', ok: false, table: c.table }))];

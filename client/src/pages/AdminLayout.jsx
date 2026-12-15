@@ -4,6 +4,7 @@ import { getStaff, logout } from '../api.js';
 import { Logo, Icon } from '../components.jsx';
 import { ROLE_LABEL } from '../roles.js';
 import PasswordButton from './PasswordButton.jsx';
+import PunchButton from './PunchButton.jsx';
 
 // Cadre clair du gérant et du super admin : menu à gauche (ou en haut sur mobile).
 export default function AdminLayout({ active, title, subtitle, action, children }) {
@@ -25,7 +26,7 @@ export default function AdminLayout({ active, title, subtitle, action, children 
   const root = s.user.role === 'superadmin';
   const groups = [
     ['Service', [['overview', '/staff/gerant', 'Vue d\'ensemble', 'grid'], ['cuisine', '/staff/cuisine', 'Cuisine', 'flame'], ['salle', '/staff/salle', 'Salle', 'utensils']]],
-    ['Gestion', [['carte', '/staff/gerant/carte', 'La carte', 'book'], ['rapports', '/staff/gerant/rapports', 'Rapports', 'chart'], ['tables', '/staff/gerant/tables', 'Plan de salle', 'list'], ['qr', '/staff/gerant/qr', 'QR codes des tables', 'qr'], ['horaires', '/staff/gerant/horaires', 'Horaires du personnel', 'calendar']]],
+    ['Gestion', [['carte', '/staff/gerant/carte', 'La carte', 'book'], ['rapports', '/staff/gerant/rapports', 'Rapports', 'chart'], ['tables', '/staff/gerant/tables', 'Plan de salle', 'list'], ['qr', '/staff/gerant/qr', 'QR codes des tables', 'qr'], ['horaires', '/staff/gerant/horaires', 'Horaires du personnel', 'calendar'], ['presence', '/staff/gerant/presence', 'Présence du personnel', 'check']]],
     ['Administration', [...(root ? [['admin', '/staff/admin', 'Comptes du personnel', 'user']] : []), ['journal', '/staff/gerant/journal', 'Journal des actions', 'shield'], ['aide', '/staff/aide', 'Aide et guides', 'help']]]
   ];
   const out = () => logout().then(() => nav('/staff'));
@@ -37,12 +38,14 @@ export default function AdminLayout({ active, title, subtitle, action, children 
       </div>
       {drawer && <div className="adm-scrim" onClick={() => setDrawer(false)} />}
       <aside className={'side' + (drawer ? ' open' : '')}>
+        <img className="bg" src="/img/glace4.jpg" alt="" aria-hidden="true" loading="lazy" /><div className="sh" aria-hidden="true" />
         <div className="side-brand"><Logo size={40} /><button className="adm-x" aria-label="Fermer le menu" onClick={() => setDrawer(false)}><Icon name="x" size={20} /></button></div>
         <nav className="side-nav" aria-label="Navigation">
           {groups.map(([g, list]) => <div key={g} className="side-grp"><span className="side-gl">{g}</span>
             {list.map(([k, to, l, ic]) => <Link key={k} to={to} onClick={() => setDrawer(false)} className={'nv' + (active === k ? ' on' : '')} aria-current={active === k ? 'page' : undefined}><Icon name={ic} size={19} stroke={2} /><span>{l}</span></Link>)}
           </div>)}
         </nav>
+        {!root && <PunchButton className="side-punch" />}
         <div className="side-user">
           <span className="av" aria-hidden="true">{(s.user.name || '?').trim().charAt(0).toUpperCase()}</span>
           <span className="who"><b>{s.user.name}</b><small>{ROLE_LABEL[s.user.role]}</small></span>
