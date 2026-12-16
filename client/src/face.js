@@ -46,3 +46,11 @@ export function snapshot(video, box) {
     return c.toDataURL('image/jpeg', 0.55);
   } catch { return undefined; }
 }
+
+// Position de l'appareil (pour vérifier qu'on pointe bien sur le lieu de travail). Renvoie null si refusée.
+export function getGeo(timeout = 8000) {
+  return new Promise(resolve => {
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition(p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }), () => resolve(null), { enableHighAccuracy: true, timeout, maximumAge: 20000 });
+  });
+}

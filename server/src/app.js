@@ -152,11 +152,11 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
     const token = signToken(u);
     res.setHeader('Set-Cookie', sessionCookie(token, PROD));
     // Le navigateur n'a jamais accès au jeton (cookie HttpOnly). Les outils/scripts peuvent le demander explicitement.
-    res.json({ user: { id: u.id, name: u.name, role: u.role, email: u.email, avatar: u.avatar || '', totp: !!u.totpEnabled, need2fa: require2fa() && ['gerant', 'superadmin'].includes(u.role) && !u.totpEnabled }, ...(req.body.returnToken === true ? { token } : {}) });
+    res.json({ user: { id: u.id, name: u.name, role: u.role, email: u.email, avatar: u.avatar || '', mustChange: !!u.mustChange, totp: !!u.totpEnabled, need2fa: require2fa() && ['gerant', 'superadmin'].includes(u.role) && !u.totpEnabled }, ...(req.body.returnToken === true ? { token } : {}) });
   }));
 
   app.post('/api/auth/logout', (req, res) => { res.setHeader('Set-Cookie', clearCookie(PROD)); res.json({ ok: true }); });
-  app.get('/api/auth/me', staff, wrap(async (req, res) => { const u = await User.findById(req.user.id); res.json({ id: u.id, name: u.name, role: u.role, email: u.email, avatar: u.avatar || '', totp: !!u.totpEnabled, need2fa: require2fa() && ['gerant', 'superadmin'].includes(u.role) && !u.totpEnabled }); }));
+  app.get('/api/auth/me', staff, wrap(async (req, res) => { const u = await User.findById(req.user.id); res.json({ id: u.id, name: u.name, role: u.role, email: u.email, avatar: u.avatar || '', mustChange: !!u.mustChange, totp: !!u.totpEnabled, need2fa: require2fa() && ['gerant', 'superadmin'].includes(u.role) && !u.totpEnabled }); }));
 
   // Double authentification : activation par l'utilisateur (QR à scanner avec une application d'authentification).
   app.post('/api/auth/2fa/setup', staff, wrap(async (req, res) => {
@@ -189,6 +189,7 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
     const problem = passwordProblem(password, u.email);
     if (problem) return bad(res, problem);
     u.passwordHash = await bcrypt.hash(String(password), 11);
+    u.mustChange = false;
     u.tokenVersion = (u.tokenVersion || 0) + 1;
     await u.save();
     kick(u.id);
@@ -206,7 +207,7 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
 
   // ---------- Comptes du personnel (super admin uniquement) ----------
   const ROLES = ['cuisine', 'salle', 'gerant', 'borne'];
-  const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, avatar: u.avatar || '', active: u.active !== false, createdAt: u.createdAt, locked: !!(u.lockedUntil && u.lockedUntil > new Date()), totp: !!u.totpEnabled, lastLoginAt: u.lastLoginAt });
+  const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, avatar: u.avatar || '', mustChange: !!u.mustChange, active: u.active !== false, createdAt: u.createdAt, locked: !!(u.lockedUntil && u.lockedUntil > new Date()), totp: !!u.totpEnabled, lastLoginAt: u.lastLoginAt });
   const emailOk = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
   app.get('/api/users', root, wrap(async (req, res) => res.json((await User.find().sort({ role: 1, name: 1 })).map(pub))));
@@ -220,7 +221,7 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
     const problem = passwordProblem(password, mail);
     if (problem) return bad(res, problem);
     if (await User.findOne({ email: mail })) return bad(res, 'Cette adresse e-mail est déjà utilisée', 409);
-    const u = await User.create({ name: String(name).trim(), email: mail, role, passwordHash: await bcrypt.hash(String(password), 11) });
+    const u = await User.create({ name: String(name).trim(), email: mail, role, mustChange: process.env.FORCE_PASSWORD_CHANGE !== 'false', passwordHash: await bcrypt.hash(String(password), 11) });
     audit(req, 'compte créé', `${u.email} (${role})`);
     res.status(201).json(pub(u));
   }));
@@ -235,7 +236,7 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
     if (role !== undefined) { if (!ROLES.includes(role)) return bad(res, 'Poste invalide'); u.role = role; }
     if (active !== undefined) u.active = !!active;
     let revoke = (role !== undefined && role !== u.role) || active === false;
-    if (password !== undefined && password !== '') { const problem = passwordProblem(password, u.email); if (problem) return bad(res, problem); u.passwordHash = await bcrypt.hash(String(password), 11); revoke = true; }
+    if (password !== undefined && password !== '') { const problem = passwordProblem(password, u.email); if (problem) return bad(res, problem); u.mustChange = process.env.FORCE_PASSWORD_CHANGE !== 'false'; u.passwordHash = await bcrypt.hash(String(password), 11); revoke = true; }
     if (unlock) { u.lockedUntil = undefined; u.failedLogins = 0; }
     if (reset2fa) { u.totpEnabled = false; u.totpSecret = undefined; revoke = true; }
     if (revoke) u.tokenVersion = (u.tokenVersion || 0) + 1;
@@ -780,12 +781,12 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
     const open = await Attendance.findOne({ user: userId, end: null }).sort({ start: -1 });
     return { present: !!open, since: open?.start || null };
   };
-  const punch = async (u, by, method) => {
+  const punch = async (u, by, method, extra = {}) => {
     await closeStale();
     const open = await Attendance.findOne({ user: u._id, end: null }).sort({ start: -1 });
     let kind;
     if (open) { open.end = new Date(); await open.save(); kind = 'départ'; }
-    else { await Attendance.create({ user: u._id, userName: u.name, role: u.role, day: localDay(), start: new Date(), method, by }); kind = 'arrivée'; }
+    else { await Attendance.create({ user: u._id, userName: u.name, role: u.role, day: localDay(), start: new Date(), method, by, ...extra }); kind = 'arrivée'; }
     emit('presence:updated', { user: u.id, kind });
     return kind;
   };
@@ -831,7 +832,7 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
       if (open) status = 'present'; else if (r.length) status = 'parti';
       else if (sh.length && (!isToday || nowHM < plus(sh[0].start, grace))) status = sh.length && isToday ? 'attendu' : 'absent';
       const late = !!(first && sh.length && new Date(first.start).toTimeString().slice(0, 5) > plus(sh[0].start, grace)) || (status === 'absent' && isToday && sh.length > 0 && nowHM >= plus(sh[0].start, grace));
-      return { id: u.id, name: u.name, role: u.role, status, late, since: open?.start || null, firstIn: first?.start || null, lastOut: r.filter(x => x.end).pop()?.end || null, minutes: r.reduce((s, x) => s + minutesOf(x), 0), shifts: sh.map(s => ({ start: s.start, end: s.end })), lastLoginAt: u.lastLoginAt || null, manual: r.some(x => x.method === 'manuel'), viaFace: r.some(x => x.method === 'visage'), face: tpls.some(t => String(t.user) === String(u._id)), photos: r.filter(x => x.thumb).length };
+      return { id: u.id, name: u.name, role: u.role, avatar: u.avatar || '', verified: r.some(x => x.verified), place: first?.place || '', onTime: !!(first && sh.length && new Date(first.start).toTimeString().slice(0, 5) <= plus(sh[0].start, grace)), status, late, since: open?.start || null, firstIn: first?.start || null, lastOut: r.filter(x => x.end).pop()?.end || null, minutes: r.reduce((s, x) => s + minutesOf(x), 0), shifts: sh.map(s => ({ start: s.start, end: s.end })), lastLoginAt: u.lastLoginAt || null, manual: r.some(x => x.method === 'manuel'), viaFace: r.some(x => x.method === 'visage'), face: tpls.some(t => String(t.user) === String(u._id)), photos: r.filter(x => x.thumb).length };
     });
     res.json({ day, people, present: people.filter(p => p.status === 'present').length, late: people.filter(p => p.late).length, planned: people.filter(p => p.shifts.length).length });
   }));
@@ -912,6 +913,81 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
       logs: logs.map(l => ({ at: l.at, actor: l.actor, action: l.action, detail: l.detail })) });
   }));
 
+  // ---------- Lieu de travail, performance et tableau d'honneur ----------
+  const metres = (a, b) => { const R = 6371000, rad = (x) => x * Math.PI / 180, dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng); const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+  app.get('/api/attendance/site', manager, wrap(async (req, res) => res.json((await Setting.findById('worksite'))?.value || null)));
+  app.put('/api/attendance/site', manager, wrap(async (req, res) => {
+    const { lat, lng, radius } = req.body || {};
+    if (lat === null) { await Setting.findByIdAndDelete('worksite'); audit(req, 'lieu de travail retiré'); return res.json(null); }
+    if (!(Math.abs(lat) <= 90) || !(Math.abs(lng) <= 180) || typeof lat !== 'number' || typeof lng !== 'number') return bad(res, 'Position invalide');
+    const value = { lat, lng, radius: Math.min(2000, Math.max(30, Math.round(Number(radius) || 150))) };
+    await Setting.findByIdAndUpdate('worksite', { value }, { upsert: true });
+    audit(req, 'lieu de travail défini', `rayon ${value.radius} m`);
+    res.json(value);
+  }));
+
+  // Classement : ponctualité (40 %), assiduité (30 %), activité (30 %) sur l'année.
+  const ranking = async (year) => {
+    const grace = Number(process.env.LATE_GRACE_MINUTES || 10);
+    const plus = (hm, n) => { const [h, mi] = hm.split(':').map(Number); const t = h * 60 + mi + n; return String(Math.floor(t / 60) % 24).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
+    const today = localDay(), from = new Date(year, 0, 1), to = new Date(year + 1, 0, 1);
+    const [users, recs, shifts, orders] = await Promise.all([
+      User.find({ active: true, role: { $nin: ['superadmin', 'borne'] } }),
+      Attendance.find({ day: { $regex: '^' + year } }).sort({ start: 1 }),
+      Shift.find({ date: { $regex: '^' + year } }),
+      Order.find({ createdAt: { $gte: from, $lt: to }, status: { $in: ['ready', 'served'] } }).select('readyBy servedBy')
+    ]);
+    const rows = users.map(u => {
+      const id = String(u._id), mine = recs.filter(r => String(r.user) === id), sh = shifts.filter(s => String(s.user) === id && s.date <= today);
+      const days = [...new Set(mine.map(r => r.day))];
+      const sched = [...new Set(sh.map(s => s.date))];
+      const first = (d) => mine.find(r => r.day === d);
+      const presentOn = sched.filter(d => first(d));
+      const onTime = presentOn.filter(d => { const s = sh.find(x => x.date === d); return new Date(first(d).start).toTimeString().slice(0, 5) <= plus(s.start, grace); });
+      const count = orders.filter(o => (u.role === 'cuisine' ? o.readyBy : o.servedBy) === u.name).length;
+      return { id: u.id, name: u.name, role: u.role, avatar: u.avatar || '', daysPresent: days.length, scheduled: sched.length, late: presentOn.length - onTime.length,
+        hours: Math.round(mine.reduce((s, r) => s + minutesOf(r), 0) / 6) / 10, verified: mine.filter(r => r.verified).length, count,
+        punctuality: presentOn.length ? Math.round(onTime.length / presentOn.length * 100) : null,
+        attendance: sched.length ? Math.round(Math.min(1, presentOn.length / sched.length) * 100) : null };
+    });
+    for (const role of ['cuisine', 'salle', 'gerant']) { const g = rows.filter(r => r.role === role), max = Math.max(0, ...g.map(r => r.count)); for (const r of g) r.activity = max ? Math.round(r.count / max * 100) : null; }
+    for (const r of rows) {
+      const parts = [[r.punctuality, .4], [r.attendance, .3], [r.activity, .3]].filter(p => p[0] != null);
+      const w = parts.reduce((s, p) => s + p[1], 0);
+      r.score = w && r.daysPresent ? Math.round(parts.reduce((s, p) => s + p[0] * p[1], 0) / w) : null;
+    }
+    rows.sort((x, y) => (y.score ?? -1) - (x.score ?? -1) || y.daysPresent - x.daysPresent || x.name.localeCompare(y.name));
+    let rk = 0; for (const r of rows) r.rank = r.score == null ? null : ++rk;
+    return rows;
+  };
+  const winnersOf = (rows) => ({ top: rows.filter(r => r.rank && r.rank <= 3), best: Object.fromEntries(['cuisine', 'salle', 'gerant'].map(role => [role, rows.find(r => r.role === role && r.score != null) || null])) });
+  app.get('/api/performance', manager, wrap(async (req, res) => {
+    const year = Number(req.query.year) || new Date().getFullYear();
+    if (!(year >= 2020 && year <= 2100)) return bad(res, 'Année invalide');
+    const rows = await ranking(year);
+    res.json({ year, rows, ...winnersOf(rows), saved: !!(await Setting.findById('honor-' + year)) });
+  }));
+  const saveHonor = async (year, by) => {
+    const rows = await ranking(year);
+    const w = winnersOf(rows);
+    if (!w.top.length) return null;
+    const value = { year, savedAt: new Date(), savedBy: by, ...w };
+    await Setting.findByIdAndUpdate('honor-' + year, { value }, { upsert: true });
+    return value;
+  };
+  app.saveHonor = saveHonor;
+  app.autoHonor = async () => { const y = new Date().getFullYear() - 1; if (!(await Setting.findById('honor-' + y))) { const v = await saveHonor(y, 'automatique'); if (v) console.log('Tableau d\'honneur ' + y + ' enregistré'); } };
+  app.post('/api/honor/:year', manager, wrap(async (req, res) => {
+    const year = Number(req.params.year);
+    if (!(year >= 2020 && year <= 2100)) return bad(res, 'Année invalide');
+    const v = await saveHonor(year, req.user.name);
+    if (!v) return bad(res, 'Aucune donnée de présence pour cette année');
+    audit(req, 'tableau d\'honneur publié', String(year));
+    emit('honor:updated', { year });
+    res.status(201).json(v);
+  }));
+  app.get('/api/honor', staff, wrap(async (req, res) => res.json((await Setting.find({ _id: /^honor-/ }).sort({ _id: -1 })).map(s => s.value))));
+
   // ---------- Reconnaissance faciale (pointage) ----------
   // Le navigateur calcule un gabarit (128 nombres) à partir de la caméra ; le serveur le compare aux gabarits enregistrés.
   // Aucune photo n'est utilisée pour comparer. Une petite vignette est gardée FACE_PHOTO_DAYS jours comme preuve pour le gérant.
@@ -968,7 +1044,19 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
     // Évite un « départ » immédiat par un second passage involontaire.
     const recent = await Attendance.findOne({ user: u._id, $or: [{ start: { $gt: new Date(Date.now() - 45000) } }, { end: { $gt: new Date(Date.now() - 45000) } }] });
     if (recent) return res.json({ kind: 'déjà', name: u.name, role: u.role, at: new Date(), message: 'Déjà pointé à l\'instant' });
-    const kind = await punch(u, u.name, 'visage');
+    // Lieu de travail : la borne est dans le restaurant ; depuis un téléphone, la position doit être celle du restaurant.
+    let place = 'borne';
+    if (self) {
+      const site = (await Setting.findById('worksite'))?.value;
+      if (site && Number.isFinite(site.lat)) {
+        const g = req.body?.geo;
+        if (!g || !Number.isFinite(g.lat) || !Number.isFinite(g.lng)) return refuse('Activez la localisation : le pointage n\'est possible que sur le lieu de travail');
+        const d = metres(site, g);
+        if (d > Number(site.radius || 150) + Math.min(Number(g.acc) || 0, 100)) return refuse(`Vous n'êtes pas sur le lieu de travail (à ${Math.round(d)} m)`);
+        place = 'sur site';
+      } else place = 'non contrôlé';
+    }
+    const kind = await punch(u, u.name, 'visage', { place, verified: place !== 'non contrôlé' });
     const thumb = thumbOk(req.body?.thumb);
     const last = await Attendance.findOne({ user: u._id }).sort({ updatedAt: -1 });
     if (last) { if (thumb) last.thumb = thumb; last.score = Number(best.d.toFixed(3)); await last.save(); }

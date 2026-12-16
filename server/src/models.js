@@ -9,6 +9,7 @@ const userSchema = new Schema({
   role: { type: String, enum: ['cuisine', 'salle', 'gerant', 'superadmin', 'borne'], required: true },
   active: { type: Boolean, default: true },
   avatar: { type: String, default: '' },
+  mustChange: { type: Boolean, default: false },
   tokenVersion: { type: Number, default: 0 },
   totpSecret: String,
   totpEnabled: { type: Boolean, default: false },
@@ -103,7 +104,7 @@ const shiftSchema = new Schema({ user: { type: Schema.Types.ObjectId, ref: 'User
 shiftSchema.index({ date: 1, user: 1 });
 
 // Présence du personnel : un enregistrement par période (arrivée -> départ). Sans départ = présent.
-const attendanceSchema = new Schema({ user: { type: Schema.Types.ObjectId, ref: 'User', required: true }, userName: String, role: String, day: { type: String, required: true }, start: { type: Date, required: true }, end: Date, method: { type: String, default: 'pointage' }, by: String, thumb: String, score: Number }, { timestamps: true });
+const attendanceSchema = new Schema({ user: { type: Schema.Types.ObjectId, ref: 'User', required: true }, userName: String, role: String, day: { type: String, required: true }, start: { type: Date, required: true }, end: Date, method: { type: String, default: 'pointage' }, by: String, thumb: String, score: Number, place: String, verified: Boolean }, { timestamps: true });
 attendanceSchema.index({ day: 1, user: 1 });
 attendanceSchema.index({ user: 1, end: 1 });
 

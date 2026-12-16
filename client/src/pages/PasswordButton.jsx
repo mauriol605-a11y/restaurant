@@ -8,7 +8,7 @@ import { ROLE_LABEL } from '../roles.js';
 
 // « Mon compte » : mot de passe et double authentification. Disponible pour tous les postes.
 export default function PasswordButton({ className = 'ws-quit', label = 'Mon compte', defaultOpen = false, open: openProp, onClose, hideTrigger = false, onProfile }) {
-  const [tab, setTab] = useState('profil');
+  const [tab, setTab] = useState(defaultOpen ? 'secu' : 'profil');
   const [me, setMe] = useState(() => getStaff()?.user || {});
   const [nameDraft, setNameDraft] = useState(me.name || '');
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -31,6 +31,7 @@ export default function PasswordButton({ className = 'ws-quit', label = 'Mon com
     try {
       await api('/auth/password', { method: 'PATCH', body: { current: f.current, password: f.password }, auth: true });
       setMsg({ err: '', ok: 'Mot de passe modifié. Vos autres appareils ont été déconnectés.' });
+      const s0 = getStaff(); if (s0?.user?.mustChange) { setStaff({ ...s0, user: { ...s0.user, mustChange: false } }); setTimeout(() => window.location.reload(), 1200); }
       setF({ current: '', password: '', again: '' });
     } catch (e2) { fail(e2); }
   };

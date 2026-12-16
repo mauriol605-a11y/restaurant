@@ -194,3 +194,13 @@ test('la carte : ajouter un plat avec sa photo et une nouvelle catégorie, la sa
   await expect(g.getByText(/« Salade du chef » est ajouté à la carte/)).toBeVisible();
   await expect(s.getByText(/Nouveau plat à la carte : Salade du chef/)).toBeVisible();
 });
+
+test('performance : le gérant voit le classement et peut publier le tableau d\'honneur', async ({ page }) => {
+  await staffLogin(page, 'gerant@e2e.test');
+  await page.goto('/staff/gerant/performance');
+  await expect(page.getByRole('heading', { name: /Performance et tableau d'honneur/ })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Année' })).toBeVisible();
+  await expect(page.getByText('Détail par employé')).toBeVisible();
+  await page.goto('/staff/gerant/presence');
+  await expect(page.getByText('Lieu de travail', { exact: true })).toBeVisible();
+});

@@ -58,6 +58,7 @@ setInterval(() => app.expirePending().catch(e => console.error('expiration', e.m
 // Conservation limitée des données personnelles : les téléphones sont effacés après RETENTION_DAYS jours.
 const purge = () => purgeFacePhotos(Number(process.env.FACE_PHOTO_DAYS || 30)).catch(e => console.error('purge photos', e.message)) && purgePersonalData(retentionDays()).then(n => n && console.log(`${n} numéro(s) de téléphone effacé(s) (conservation ${retentionDays()} j)`)).catch(e => console.error('purge', e.message));
 purge(); setInterval(purge, 6 * 3600 * 1000).unref();
+app.autoHonor().catch(e => console.error('honneur', e.message)); setInterval(() => app.autoHonor().catch(() => {}), 12 * 3600 * 1000).unref();
 
 // Sauvegarde quotidienne automatique (activée si BACKUP_DIR est défini ; en production avec Docker : /app/sauvegardes).
 scheduleBackups.onError = (e) => notify('Échec de la sauvegarde : ' + e.message);

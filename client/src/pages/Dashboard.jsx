@@ -5,6 +5,7 @@ import { useLive } from '../useLive.js';
 import { Icon, Avatar } from '../components.jsx';
 import { ROLE_LABEL } from '../roles.js';
 import AdminLayout from './AdminLayout.jsx';
+import { Podium } from './Performance.jsx';
 
 const hm = (d) => new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 const greet = () => { const h = new Date().getHours(); return h < 5 ? 'Bonne nuit' : h < 18 ? 'Bonjour' : 'Bonsoir'; };
@@ -42,7 +43,10 @@ export default function Dashboard({ kind }) {
   const load = useCallback(() => api('/dashboard/' + kind, { auth: true }).then(setD).catch(e => setErr(e.message)), [kind]);
   useEffect(() => { setD(null); load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
   useLive({ staff: true }, { connect: load, 'order:new': load, 'order:pending': load, 'order:updated': load, 'call:new': load, 'call:updated': load, 'menu:updated': load });
+  const [honor, setHonor] = useState([]);
+  useEffect(() => { api('/honor', { auth: true }).then(setHonor).catch(() => {}); }, []);
   const [title, sub] = TITLES[kind];
+  const HonorCard = honor[0] ? <Card title={`Tableau d'honneur ${honor[0].year}`} icon="shield" className="wide"><Podium top={honor[0].top} year={honor[0].year} /></Card> : null;
 
   return (
     <AdminLayout title={title} subtitle={sub}
@@ -72,6 +76,7 @@ export default function Dashboard({ kind }) {
             {d.soldOut.length > 0 && <div><span className="lbl">Épuisés</span><div className="chips">{d.soldOut.map(n => <span key={n} className="chip-st bad">{n}</span>)}</div></div>}
             {d.low.length > 0 && <div><span className="lbl">Stock bas</span><div className="chips">{d.low.map(x => <span key={x.name} className="chip-st warn">{x.name} · {x.stock}</span>)}</div></div>}
           </Card>
+          {HonorCard}
         </div>
       </>}
 
@@ -89,6 +94,7 @@ export default function Dashboard({ kind }) {
           </Card>
           <Card title="Commandes par heure" icon="chart"><Hours hours={d.hours} /></Card>
           <Card title="Les plus commandés" icon="utensils"><Top list={d.topDishes} /></Card>
+          {HonorCard}
         </div>
       </>}
 

@@ -757,3 +757,55 @@ test('carte : une nouvelle catégorie libre est acceptée et le personnel est pr
   assert.equal(d.status, 201); assert.equal(d.data.category, 'Salades');
   assert.ok((await api('GET', '/api/menu')).data.some(x => x.category === 'Salades'));
 });
+
+// ---------- Identifiants à changer, lieu de travail, classement et tableau d'honneur ----------
+test('comptes : un nouveau compte doit changer son mot de passe, puis le drapeau disparaît', async () => {
+  const c = await api('POST', '/api/users', { name: 'Nouvelle Recrue', email: 'recrue@test.bj', role: 'salle', password: PW }, rootToken);
+  assert.equal(c.status, 201); assert.equal(c.data.mustChange, true);
+  const t = await login('recrue@test.bj');
+  assert.equal((await api('GET', '/api/auth/me', null, t)).data.mustChange, true);
+  const ch = await api('PATCH', '/api/auth/password', { current: PW, password: 'Nouveau-Mot-Passe-2026' }, t);
+  assert.equal(ch.status, 200);
+  const t2 = await (async () => { const r = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Tablo': '1' }, body: JSON.stringify({ email: 'recrue@test.bj', password: 'Nouveau-Mot-Passe-2026', returnToken: true }) }); return (await r.json()).token; })();
+  assert.equal((await api('GET', '/api/auth/me', null, t2)).data.mustChange, false);
+});
+
+test('présence : depuis un téléphone, le pointage par le visage exige d\'être sur le lieu de travail', async () => {
+  const { Attendance, User } = await import('../src/models.js');
+  const serveur = await User.findOne({ email: 'salle@test.bj' });
+  await Attendance.deleteMany({ user: serveur._id });
+  assert.equal((await api('PUT', '/api/attendance/site', { lat: 6.3703, lng: 2.3912, radius: 100 }, staffToken)).status, 403, 'réservé au gérant');
+  assert.equal((await api('PUT', '/api/attendance/site', { lat: 'x', lng: 2 }, gerantToken)).status, 400);
+  assert.equal((await api('PUT', '/api/attendance/site', { lat: 6.3703, lng: 2.3912, radius: 100 }, gerantToken)).status, 200);
+  try {
+    const probe = { descriptors: [vec(1, .02)], liveness: true };
+    const none = await api('POST', '/api/attendance/face/self', probe, staffToken);
+    assert.equal(none.status, 403); assert.match(none.data.error, /localisation/);
+    const far = await api('POST', '/api/attendance/face/self', { ...probe, geo: { lat: 6.45, lng: 2.5, acc: 20 } }, staffToken);
+    assert.equal(far.status, 403); assert.match(far.data.error, /pas sur le lieu de travail/);
+    const near = await api('POST', '/api/attendance/face/self', { ...probe, geo: { lat: 6.3704, lng: 2.3913, acc: 15 } }, staffToken);
+    assert.equal(near.status, 200); assert.equal(near.data.kind, 'arrivée');
+    const p = (await api('GET', '/api/attendance', null, gerantToken)).data.people.find(x => x.id === String(serveur._id));
+    assert.equal(p.verified, true); assert.equal(p.place, 'sur site');
+  } finally { await api('PUT', '/api/attendance/site', { lat: null }, gerantToken); }
+  assert.equal((await api('GET', '/api/attendance/site', null, gerantToken)).data, null);
+});
+
+test('performance : classement de l\'année et tableau d\'honneur enregistré', async () => {
+  const { Shift, User, localDay } = await import('../src/models.js');
+  const serveur = await User.findOne({ email: 'salle@test.bj' });
+  await Shift.deleteMany({ user: serveur._id, date: localDay() });
+  await Shift.create({ user: serveur._id, userName: serveur.name, role: 'salle', date: localDay(), start: new Date().toTimeString().slice(0, 5), end: '23:59' });
+  const year = new Date().getFullYear();
+  assert.equal((await api('GET', '/api/performance', null, staffToken)).status, 403);
+  const perf = (await api('GET', `/api/performance?year=${year}`, null, gerantToken)).data;
+  const me = perf.rows.find(r => r.id === String(serveur._id));
+  assert.equal(me.punctuality, 100); assert.ok(me.attendance > 0); assert.ok(me.score >= 50); assert.ok(me.rank >= 1); assert.ok(me.verified >= 1);
+  assert.ok(perf.top.length >= 1 && perf.best.salle);
+  assert.equal((await api('POST', `/api/honor/${year}`, null, staffToken)).status, 403);
+  assert.equal((await api('POST', `/api/honor/${year}`, null, gerantToken)).status, 201);
+  const honor = (await api('GET', '/api/honor', null, staffToken)).data;
+  assert.equal(honor[0].year, year); assert.ok(honor[0].top.length >= 1);
+  assert.equal((await api('GET', '/api/performance?year=1999', null, gerantToken)).status, 400);
+  await Shift.deleteMany({ user: serveur._id, date: localDay() });
+});

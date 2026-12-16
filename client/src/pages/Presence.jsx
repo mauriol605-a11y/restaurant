@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { useLive } from '../useLive.js';
-import { Icon } from '../components.jsx';
+import { Icon, Avatar } from '../components.jsx';
 import { ROLE_LABEL } from '../roles.js';
 import { Link } from 'react-router-dom';
 import AdminLayout from './AdminLayout.jsx';
 import FaceModal from './FaceModal.jsx';
+import { getGeo } from '../face.js';
 
 const hm = (d) => d ? new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
 const dur = (m) => `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
@@ -23,6 +24,17 @@ export default function Presence() {
   const [enroll, setEnroll] = useState(null); // personne dont on enregistre le visage
   const [consent, setConsent] = useState(false);
   const [photos, setPhotos] = useState(null);
+  const [site, setSite] = useState(undefined);
+  const [radius, setRadius] = useState(150);
+  const [siteMsg, setSiteMsg] = useState('');
+  useEffect(() => { api('/attendance/site', { auth: true }).then(v => { setSite(v); if (v?.radius) setRadius(v.radius); }).catch(() => setSite(null)); }, []);
+  const setHere = async () => {
+    setSiteMsg('Recherche de votre position…');
+    const g = await getGeo(15000);
+    if (!g) return setSiteMsg('Position refusée : autorisez la localisation dans le navigateur.');
+    try { setSite(await api('/attendance/site', { method: 'PUT', auth: true, body: { lat: g.lat, lng: g.lng, radius: Number(radius) } })); setSiteMsg('Lieu de travail enregistré : seuls les pointages faits ici seront « vérifiés ».'); } catch (e) { setSiteMsg(e.message); }
+  };
+  const clearSite = async () => { try { await api('/attendance/site', { method: 'PUT', auth: true, body: { lat: null } }); setSite(null); setSiteMsg('Lieu de travail retiré.'); } catch (e) { setSiteMsg(e.message); } };
   const saveFace = async (payload) => {
     try { await api(`/face/enroll/${enroll.id}`, { method: 'POST', auth: true, body: { ...payload, consent: true } }); setEnroll(null); setConsent(false); load(); }
     catch (e) { setEnroll(null); setConsent(false); setErr(e.message); }
@@ -54,6 +66,7 @@ export default function Presence() {
     <AdminLayout active="presence" title="Présence du personnel" subtitle="Qui est là, à quelle heure chacun est arrivé et reparti. Chaque employé pointe depuis son menu.">
       {err && <div className="err" role="alert">{err}</div>}
       <div className="fbanner"><Icon name="shield" size={22} /><div><b>Pointage par reconnaissance faciale</b><span>Enregistrez le visage de chaque employé devant lui. Ensuite, il pointe en se plaçant devant l'écran de la borne : le visage est comparé, et un petit contrôle (clignement ou mouvement de tête) bloque les photos.</span></div><Link to="/pointage" className="act-btn primary"><Icon name="user" size={18} />Ouvrir la borne</Link></div>
+      <div className="sitecard"><div><b><Icon name="list" size={18} />Lieu de travail</b><span>{site ? `Défini · rayon ${site.radius} m. Depuis un téléphone, le pointage n'est accepté que sur place.` : 'Non défini : les pointages par téléphone ne sont pas contrôlés (la borne reste sûre). Placez-vous au restaurant puis définissez le lieu.'}</span>{siteMsg && <span role="status" className="sitemsg">{siteMsg}</span>}</div><label className="col" style={{ gap: 4 }}><span className="lbl">Rayon (m)</span><input className="in" type="number" min="30" max="2000" value={radius} onChange={e => setRadius(e.target.value)} style={{ width: 96 }} /></label><button className="btn soft sm" onClick={setHere}>Définir ici</button>{site && <button className="tlink danger" onClick={clearSite}>Retirer</button>}</div>
       <div className="pday">
         <button className="ico-btn" aria-label="Jour précédent" onClick={() => setDay(shiftDay(day, -1))}><Icon name="left" size={20} /></button>
         <div className="pday-l"><b>{isToday ? "Aujourd'hui" : label(day)}</b>{isToday && <span className="mute">{label(day)}</span>}</div>
@@ -66,7 +79,7 @@ export default function Presence() {
         {data && !people.length && <div className="mute jempty">Aucun employé. Créez les comptes dans « Comptes du personnel ».</div>}
         {people.map(p => { const [txt, cls] = STATUS[p.status]; return (
           <div key={p.id} className="pline">
-            <span className={'av pav ' + cls} aria-hidden="true">{p.name.trim().charAt(0).toUpperCase()}</span>
+            <Avatar user={p} size={44} className={'pav ' + cls} />
             <div className="pmain">
               <b>{p.name}</b>
               <span className="mute">{ROLE_LABEL[p.role] || p.role}{p.shifts.length > 0 && ` · prévu ${p.shifts.map(s => `${s.start}–${s.end}`).join(', ')}`}</span>
@@ -76,6 +89,7 @@ export default function Presence() {
               {p.minutes > 0 && <small className="mute">{dur(p.minutes)} travaillées{p.manual ? ' · saisie manuelle' : ''}</small>}
             </div>
             <span className={'pst ' + cls}>{txt}{p.late && p.status !== 'present' ? ' · en retard' : ''}{p.late && p.status === 'present' ? ' · arrivé en retard' : ''}</span>
+            {p.firstIn && <div className="pverif">{p.verified ? <span className="vchip ok"><Icon name="shield" size={14} />Vérifié · visage {p.place === 'borne' ? 'à la borne' : 'sur le lieu de travail'}</span> : p.viaFace ? <span className="vchip">Visage reconnu · lieu non contrôlé</span> : <span className="vchip warn">Non vérifié par le visage</span>}{p.onTime && <span className="vchip ok"><Icon name="check" size={14} />À l'heure</span>}</div>}
             <div className="pface"><span className={'pchip ' + (p.face ? 'on' : '')}><Icon name="shield" size={14} />{p.face ? 'Visage enregistré' : 'Visage non enregistré'}</span>{p.viaFace && <span className="pchip on">Pointé par le visage</span>}<button className="tlink" onClick={() => { setConsent(false); setEnroll(p); }}>{p.face ? 'Refaire le visage' : 'Enregistrer le visage'}</button>{p.face && <button className="tlink danger" onClick={() => eraseFace(p)}>Effacer</button>}{p.photos > 0 && <button className="tlink" onClick={() => showPhotos(p)}>Voir les photos ({p.photos})</button>}</div>
             {isToday && <button className="btn sm line pbtn" disabled={busy === p.id} onClick={() => toggle(p)}>{p.status === 'present' ? 'Marquer le départ' : 'Marquer présent'}</button>}
           </div>); })}

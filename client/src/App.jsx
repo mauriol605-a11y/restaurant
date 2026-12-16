@@ -28,6 +28,7 @@ import Presence from './pages/Presence.jsx';
 import Help from './pages/Help.jsx';
 import Kiosk from './pages/Kiosk.jsx';
 import Dashboard from './pages/Dashboard.jsx';
+import Performance from './pages/Performance.jsx';
 
 function Guard({ roles, children }) {
   const s = getStaff();
@@ -63,6 +64,7 @@ export default function App() {
           <Route path="/staff/gerant/qr" element={<Guard roles={['gerant']}><Qr /></Guard>} />
           <Route path="/staff/gerant/tables" element={<Guard roles={['gerant']}><TablesAdmin /></Guard>} />
           <Route path="/staff/gerant/horaires" element={<Guard roles={['gerant']}><Shifts /></Guard>} />
+          <Route path="/staff/gerant/performance" element={<Guard roles={['gerant']}><Performance /></Guard>} />
           <Route path="/staff/gerant/presence" element={<Guard roles={['gerant']}><Presence /></Guard>} />
           <Route path="/staff/aide" element={<Guard roles={['cuisine', 'salle', 'gerant']}><Help /></Guard>} />
           <Route path="/staff/admin" element={<Guard roles={['superadmin']}><Dashboard kind="systeme" /></Guard>} />

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { Icon } from '../components.jsx';
 import FaceModal from './FaceModal.jsx';
+import { getGeo } from '../face.js';
 
 // Pointage de l'employé connecté : « Pointer mon arrivée » / « Pointer mon départ ».
 // Si son visage est enregistré, la caméra vérifie que c'est bien lui (et pas quelqu'un qui pointe à sa place).
@@ -21,7 +22,7 @@ export default function PunchButton({ className = 'punch', onDone }) {
   };
   const verified = async (payload) => {
     try {
-      const r = await api('/attendance/face/self', { method: 'POST', body: payload, auth: true });
+      const r = await api('/attendance/face/self', { method: 'POST', body: { ...payload, geo: await getGeo() }, auth: true });
       setSt(s => ({ ...s, present: r.kind === 'arrivée' ? true : r.kind === 'départ' ? false : s.present, since: r.since || s.since }));
       setDone(r.kind === 'déjà' ? 'Déjà pointé à l\'instant' : `${r.kind === 'arrivée' ? 'Arrivée' : 'Départ'} enregistré à ${new Date(r.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`);
       setTimeout(() => { setScan(false); setDone(''); onDone?.(); }, 2200);

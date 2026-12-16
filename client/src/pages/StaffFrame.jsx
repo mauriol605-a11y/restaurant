@@ -22,6 +22,16 @@ export default function StaffFrame() {
   const alarmMsg = useAlarm();
   const s = getStaff();
   if (!s) { window.location.replace('/staff'); return null; }
+  if (s.user.mustChange) return (
+    <div className="shell cream"><div className="phone cream"><div className="page" style={{ paddingTop: 40, gap: 16, maxWidth: 520, margin: '0 auto' }}>
+      <h1 className="h" style={{ margin: 0, fontSize: 30 }}>Choisissez votre mot de passe personnel</h1>
+      <div className="card col" style={{ gap: 12 }}>
+        <span>Votre compte a été créé par l'administrateur avec un mot de passe provisoire. Pour la sécurité de l'équipe, choisissez maintenant un mot de passe que vous seul connaissez. Vous pourrez aussi ajouter votre photo dans « Mon compte ».</span>
+        <PasswordButton className="btn red" label="Choisir mon mot de passe" defaultOpen />
+        <button className="btn line" onClick={() => { logout(); nav('/staff'); }}>Se déconnecter</button>
+      </div>
+    </div></div></div>
+  );
   if (s.user.need2fa) return (
     <div className="shell cream"><div className="phone cream"><div className="page" style={{ paddingTop: 40, gap: 16, maxWidth: 520, margin: '0 auto' }}>
       <h1 className="h" style={{ margin: 0, fontSize: 30 }}>Une étape de sécurité est requise</h1>
@@ -59,14 +69,14 @@ export default function StaffFrame() {
       {alarm}
       {toast && <div className="toast-new" role="status"><Icon name="book" size={18} />{toast}<button aria-label="Fermer" onClick={() => setToast('')}><Icon name="x" size={16} /></button></div>}
       <nav className="wk-tabs" aria-label="Pages"><Link to={`/staff/tableau/${s.user.role}`} className={pathname.startsWith('/staff/tableau') ? 'on' : ''}><Icon name="grid" size={17} />Tableau de bord</Link><Link to={s.user.role === 'cuisine' ? '/staff/cuisine' : '/staff/salle'} className={pathname.startsWith('/staff/tableau') || pathname === '/staff/aide' ? '' : 'on'}><Icon name={s.user.role === 'cuisine' ? 'flame' : 'utensils'} size={17} />{s.user.role === 'cuisine' ? 'Écran de cuisine' : 'Service en salle'}</Link></nav>
-      <main className="main wk"><Outlet context={{ kind: 'worker' }} /></main>
+      <main className={'main wk' + (pathname === '/staff/cuisine' ? ' main-kds' : '')}><Outlet context={{ kind: 'worker' }} /></main>
     </div>
   );
 
   const groups = [
     ['Tableaux de bord', [...(root ? [['/staff/admin', 'Système', 'shield']] : []), ['/staff/gerant', 'Vue d\'ensemble', 'grid'], ['/staff/tableau/cuisine', 'Tableau cuisine', 'flame'], ['/staff/tableau/salle', 'Tableau salle', 'utensils']]],
     ['Service en direct', [['/staff/cuisine', 'Écran de cuisine', 'flame'], ['/staff/salle', 'Service en salle', 'utensils']]],
-    ['Gestion', [['/staff/gerant/carte', 'La carte', 'book'], ['/staff/gerant/rapports', 'Rapports', 'chart'], ['/staff/gerant/tables', 'Plan de salle', 'list'], ['/staff/gerant/qr', 'QR codes des tables', 'qr'], ['/staff/gerant/horaires', 'Horaires du personnel', 'calendar'], ['/staff/gerant/presence', 'Présence du personnel', 'check']]],
+    ['Gestion', [['/staff/gerant/carte', 'La carte', 'book'], ['/staff/gerant/rapports', 'Rapports', 'chart'], ['/staff/gerant/tables', 'Plan de salle', 'list'], ['/staff/gerant/qr', 'QR codes des tables', 'qr'], ['/staff/gerant/horaires', 'Horaires du personnel', 'calendar'], ['/staff/gerant/presence', 'Présence du personnel', 'check'], ['/staff/gerant/performance', 'Performance et honneur', 'chart']]],
     ['Administration', [...(root ? [['/staff/admin/comptes', 'Comptes du personnel', 'user']] : []), ['/staff/gerant/journal', 'Journal des actions', 'shield'], ['/staff/aide', 'Aide et guides', 'help']]]
   ];
   return (
@@ -96,7 +106,7 @@ export default function StaffFrame() {
       <div className="main-col">
         {alarm}
         {toast && <div className="toast-new" role="status"><Icon name="book" size={18} />{toast}<button aria-label="Fermer" onClick={() => setToast('')}><Icon name="x" size={16} /></button></div>}
-        <main className="main"><Outlet context={{ kind: 'admin' }} /></main>
+        <main className={'main' + (pathname === '/staff/cuisine' ? ' main-kds' : '')}><Outlet context={{ kind: 'admin' }} /></main>
       </div>
     </div>
   );
