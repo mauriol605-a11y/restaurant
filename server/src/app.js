@@ -368,7 +368,7 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
     return null;
   };
   app.post('/api/orders', orderLimit, wrap(async (req, res) => {
-    const { customerName, phone, table, items, note } = req.body || {};
+    const { customerName, phone, table, items, note, geo } = req.body || {};
     const tableNo = Number(table);
     if (!customerName || !String(customerName).trim()) return bad(res, 'Votre nom est requis');
     if (!phone || String(phone).replace(/\D/g, '').length < 8) return bad(res, 'Numéro de téléphone invalide');
@@ -377,6 +377,16 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
     if (!(await checkTable(req, res, tableNo))) return;
     const cleanPhone = String(phone).trim().slice(0, 30);
     if (await Order.countDocuments({ phone: cleanPhone, status: { $in: ['new', 'preparing', 'ready'] } }) >= 6) return bad(res, 'Vous avez déjà plusieurs commandes en cours. Attendez qu\'elles soient servies.', 429);
+    // Contrôle de position (facultatif, activé par le gérant) : une commande passée depuis la maison est bloquée ou confirmée par un serveur.
+    const site = (await Setting.findById('worksite'))?.value;
+    let where = 'inconnu'; // 'sur place' | 'loin' | 'inconnu'
+    if (site?.customerCheck && Number.isFinite(site.lat)) {
+      if (geo && Number.isFinite(geo.lat) && Number.isFinite(geo.lng)) {
+        const d = metres(site, geo);
+        if (d > 1500) return bad(res, 'Vous semblez loin du restaurant : la commande à table n\'est possible que sur place.', 403);
+        where = d <= Math.max(Number(site.radius) || 150, 150) + Math.min(Number(geo.acc) || 0, 100) ? 'sur place' : 'loin';
+      }
+    }
     const built = await buildLines(items);
     if (built.error) return bad(res, built.error, built.code);
     const { lines, total } = built;
@@ -386,6 +396,7 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
     // Sinon, un serveur confirme d'abord que la personne est bien à la table : un code de table photographié ne suffit plus.
     let status = 'new';
     if (requireConfirmation() && !(await Order.exists({ table: tableNo, phone: cleanPhone, paid: false, status: { $in: ['new', 'preparing', 'ready', 'served'] }, createdAt: { $gte: new Date(Date.now() - 3 * 3600 * 1000) } }))) status = 'pending';
+    if (site?.customerCheck && Number.isFinite(site.lat)) status = where === 'sur place' ? 'new' : 'pending'; // sur place : direct en cuisine ; sinon un serveur confirme
     const order = await Order.create({
       status, ...(await nextOrderNumber()), table: tableNo, customerName: String(customerName).trim().slice(0, 60),
       phone: String(phone).trim().slice(0, 30), items: lines, note: String(note || '').slice(0, 300), total
@@ -915,12 +926,14 @@ export function createApp({ io, relay, publicUrl = 'http://localhost:5173' } = {
 
   // ---------- Lieu de travail, performance et tableau d'honneur ----------
   const metres = (a, b) => { const R = 6371000, rad = (x) => x * Math.PI / 180, dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng); const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+  // Public : le navigateur du client sait s'il doit demander sa position.
+  app.get('/api/site/policy', wrap(async (req, res) => { const v = (await Setting.findById('worksite'))?.value; res.json({ geo: !!(v?.customerCheck && Number.isFinite(v.lat)) }); }));
   app.get('/api/attendance/site', manager, wrap(async (req, res) => res.json((await Setting.findById('worksite'))?.value || null)));
   app.put('/api/attendance/site', manager, wrap(async (req, res) => {
-    const { lat, lng, radius } = req.body || {};
+    const { lat, lng, radius, customerCheck } = req.body || {};
     if (lat === null) { await Setting.findByIdAndDelete('worksite'); audit(req, 'lieu de travail retiré'); return res.json(null); }
     if (!(Math.abs(lat) <= 90) || !(Math.abs(lng) <= 180) || typeof lat !== 'number' || typeof lng !== 'number') return bad(res, 'Position invalide');
-    const value = { lat, lng, radius: Math.min(2000, Math.max(30, Math.round(Number(radius) || 150))) };
+    const value = { lat, lng, radius: Math.min(2000, Math.max(30, Math.round(Number(radius) || 150))), customerCheck: customerCheck === true };
     await Setting.findByIdAndUpdate('worksite', { value }, { upsert: true });
     audit(req, 'lieu de travail défini', `rayon ${value.radius} m`);
     res.json(value);

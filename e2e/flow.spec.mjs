@@ -74,7 +74,7 @@ test('session expirée : retour direct à la connexion, sans message d\'erreur t
   await page.context().clearCookies();
   const errors = [];
   page.on('console', m => { if (m.type() === 'error' && /Erreur|expir/i.test(m.text())) errors.push(m.text()); });
-  await page.goto('/staff/gerant/rapports');
+  await page.goto('/staff/gerant/rapports', { waitUntil: 'commit' }).catch(() => {});
   await page.waitForURL('**/staff');
   await expect(page.getByText(/Session expirée/)).toHaveCount(0);
 });

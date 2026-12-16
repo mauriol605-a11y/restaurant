@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState , useEffect} from 'react';
 import { t, useLang, dn } from '../i18n.js';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { getGeo } from '../face.js';
 import { api, fcfa } from '../api.js';
 import { useStore } from '../store.jsx';
 import { Back, Icon } from '../components.jsx';
@@ -12,17 +13,21 @@ export default function Cart() {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [net, setNet] = useState(false);
+  const [policyGeo, setPolicyGeo] = useState(false);
+  useEffect(() => { api('/site/policy').then(p => setPolicyGeo(!!p.geo)).catch(() => {}); }, []);
   if (!customer.table || !customer.name) return <Navigate to={customer.table ? `/t/${customer.table}` : "/"} replace />;
 
   const send = async () => {
     if (!customer.name.trim()) return setErr(t("Indiquez votre nom."));
     if (customer.phone.replace(/\D/g, '').length < 8) return setErr(t("Indiquez un numéro de téléphone valide."));
-    setBusy(true); setErr('');
+    setBusy(true); setErr(''); setNet(false);
     try {
-      const o = await api('/orders', { method: 'POST', body: { customerName: customer.name, phone: customer.phone, table: Number(customer.table), code: customer.code, note, items: cart.map(l => ({ dishId: l.dishId, qty: l.qty, note: l.note, options: (l.options || []).map(o => ({ name: o.name, label: o.label })) })) } });
+      const geo = policyGeo ? await getGeo(8000) : null;
+      const o = await api('/orders', { method: 'POST', body: { customerName: customer.name, phone: customer.phone, table: Number(customer.table), code: customer.code, note, ...(geo ? { geo } : {}), items: cart.map(l => ({ dishId: l.dishId, qty: l.qty, note: l.note, options: (l.options || []).map(o => ({ name: o.name, label: o.label })) })) } });
       rememberOrder(o); setCart([]);
       nav('/espace', { replace: true, state: { justSent: o.number } });
-    } catch (e) { setErr(e.message); setBusy(false); }
+    } catch (e) { setErr(e.message); setNet(!!e.network); setBusy(false); }
   };
   const setQty = (i, d) => setCart(cart.map((x, j) => j === i ? { ...x, qty: x.qty + d } : x));
 
@@ -72,7 +77,7 @@ export default function Cart() {
                 <div><div className="lbl" style={{ color: 'rgba(255,255,255,.75)' }}>{t("Total à régler à la fin du repas")}</div><div className="h tot">{fcfa(total)}</div></div>
                 <span className="pill glassy">{t('Table')} {customer.table}</span>
               </div>
-              {err && <div className="err" role="alert">{err}</div>}
+              {err && <div className="errcard" role="alert"><span className="ei"><Icon name="alert" size={22} /></span><div><b>{net ? t('Connexion impossible') : t('Un souci est survenu')}</b><span>{err}</span>{net && <button type="button" className="retry" onClick={send}>{t('Réessayer')}</button>}</div></div>}
               <button className="send" disabled={!cart.length || busy} onClick={send}>{busy ? t('Envoi en cours…') : <>{t("Envoyer en cuisine")} <Icon name="arrow" size={22} /></>}</button>
             </div>
           </section>

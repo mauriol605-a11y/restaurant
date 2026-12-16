@@ -17,16 +17,18 @@ function Kpi({ icon, tone = 't', label, value, sub, to }) {
 
 // Commandes reçues, heure par heure (aujourd'hui).
 function Hours({ hours }) {
-  const first = Math.max(0, Math.min(...hours.map((n, i) => (n ? i : 24)), 10) ), last = Math.min(23, Math.max(...hours.map((n, i) => (n ? i : 0)), 21));
-  const list = hours.slice(first, last + 1), max = Math.max(1, ...list), now = new Date().getHours();
-  return <div className="hrs" role="img" aria-label={`Commandes par heure : ${hours.reduce((a, b) => a + b, 0)} aujourd'hui`}>
-    {list.map((n, i) => <div key={i} className={'hr' + (first + i === now ? ' now' : '')}><b>{n || ''}</b><i style={{ height: `${Math.max(4, (n / max) * 100)}%` }} /><span>{first + i}h</span></div>)}
-  </div>;
+  const now = new Date().getHours();
+  const used = hours.map((n, i) => (n ? i : -1)).filter(i => i >= 0);
+  const first = Math.max(0, Math.min(used.length ? used[0] : now, now) - 1), last = Math.min(23, Math.max(used.length ? used[used.length - 1] : now, now) + 1);
+  const list = hours.slice(first, last + 1), max = Math.max(1, ...list), total = hours.reduce((a, b) => a + b, 0);
+  return <div className="hrs-w"><div className="hrs" role="img" aria-label={`Commandes par heure : ${total} aujourd'hui`}>
+    {list.map((n, i) => <div key={i} className={'hr' + (first + i === now ? ' now' : '') + (n ? ' has' : '')}><b>{n || ''}</b><i style={{ height: n ? `${Math.max(10, (n / max) * 100)}%` : '4px' }} /><span>{list.length <= 12 || (first + i) % 2 === 0 ? `${first + i}h` : ''}</span></div>)}
+  </div><small className="mute">{total} commande{total > 1 ? 's' : ''} aujourd'hui · barre foncée = heure actuelle</small></div>;
 }
 function Top({ list }) {
   const max = Math.max(1, ...list.map(x => x.qty));
   if (!list.length) return <div className="mute">Pas encore de ventes aujourd'hui.</div>;
-  return <ol className="topl">{list.map((x, i) => <li key={x.name}><span className="rk">{i + 1}</span><div className="grow"><b>{x.name}</b><div className="bar"><i style={{ width: `${(x.qty / max) * 100}%` }} /></div></div><span className="qt">{x.qty}×</span></li>)}</ol>;
+  return <ol className="topl">{list.map((x, i) => <li key={x.name}><span className="rk">{i + 1}</span><div className="grow"><b>{x.name}</b><div className="tbar"><i style={{ width: `${(x.qty / max) * 100}%` }} /></div></div><span className="qt">{x.qty}×</span></li>)}</ol>;
 }
 const Card = ({ title, icon, children, className = '' }) => <section className={'dcard ' + className}><h2>{icon && <Icon name={icon} size={18} />}{title}</h2>{children}</section>;
 

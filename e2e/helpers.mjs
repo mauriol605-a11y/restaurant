@@ -23,7 +23,9 @@ export async function staffLogin(page, email) {
 
 export async function customerStart(page, table, code, name = 'Awa Test') {
   await page.goto(`/t/${table}?c=${code}`);
-  await page.getByLabel('Votre nom').fill(name);
+  const [prenom, ...nom] = name.split(' ');
+  await page.getByLabel('Prénom').fill(prenom);
+  await page.getByLabel('Nom', { exact: true }).fill(nom.join(' ') || 'Test');
   await page.getByLabel('Votre téléphone').fill('97000000');
   await page.getByRole('checkbox').check();
   await page.getByRole('button', { name: /Voir la carte/ }).click();

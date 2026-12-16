@@ -809,3 +809,22 @@ test('performance : classement de l\'année et tableau d\'honneur enregistré', 
   assert.equal((await api('GET', '/api/performance?year=1999', null, gerantToken)).status, 400);
   await Shift.deleteMany({ user: serveur._id, date: localDay() });
 });
+
+test('anti-fraude : contrôle de position des clients (sur place = direct, inconnu ou proche = confirmé par un serveur, loin = refusé)', async () => {
+  assert.equal((await api('GET', '/api/site/policy')).data.geo, false);
+  await api('PUT', '/api/attendance/site', { lat: 6.3703, lng: 2.3912, radius: 100, customerCheck: true }, gerantToken);
+  try {
+    assert.equal((await api('GET', '/api/site/policy')).data.geo, true);
+    const d = byName('Spaghetti');
+    const mk = (geo) => api('POST', '/api/orders', { customerName: 'Fraude Test', phone: '97111111', table: 9, items: [{ dishId: d._id, qty: 1 }], ...(geo ? { geo } : {}) });
+    const inconnu = await mk(null);
+    assert.equal(inconnu.status, 201); assert.equal(inconnu.data.status, 'pending', 'position inconnue : un serveur confirme');
+    const proche = await mk({ lat: 6.3704, lng: 2.3913, acc: 12 });
+    assert.equal(proche.status, 201); assert.equal(proche.data.status, 'new', 'sur place : direct en cuisine');
+    const ouRien = await mk({ lat: 6.3790, lng: 2.3912, acc: 10 }); // ≈ 960 m
+    assert.equal(ouRien.status, 201); assert.equal(ouRien.data.status, 'pending');
+    const loin = await mk({ lat: 6.45, lng: 2.5, acc: 10 });
+    assert.equal(loin.status, 403); assert.match(loin.data.error, /loin du restaurant/);
+  } finally { await api('PUT', '/api/attendance/site', { lat: null }, gerantToken); }
+  assert.equal((await api('GET', '/api/site/policy')).data.geo, false);
+});

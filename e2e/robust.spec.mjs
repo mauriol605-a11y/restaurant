@@ -6,7 +6,7 @@ test.beforeAll(async ({ request }) => { codes = await seedUsers(request); });
 
 test('erreur : un mauvais code de table est refusé avec un message clair', async ({ page }) => {
   await page.goto('/t/7?c=0000');
-  await page.getByLabel('Votre nom').fill('Test');
+  await page.getByLabel('Prénom').fill('Test'); await page.getByLabel('Nom', { exact: true }).fill('Test');
   await page.getByLabel('Votre téléphone').fill('97000001');
   await page.getByRole('checkbox').check();
   await page.getByRole('button', { name: /Voir la carte/ }).click();

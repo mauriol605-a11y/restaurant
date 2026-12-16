@@ -10,6 +10,7 @@ services:
     environment:
       MONGODB_URI: mongodb://mongo:27017/casademo
       BACKUP_DIR: /app/sauvegardes
+      TRUST_PROXY: "true"   # derrière Caddy : les limites de débit voient la vraie adresse du client
     volumes: [backups:/app/sauvegardes]
     depends_on: [mongo]
   mongo:

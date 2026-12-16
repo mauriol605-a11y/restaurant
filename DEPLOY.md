@@ -16,6 +16,19 @@
 6. Dans « La carte », remplacez les photos d'illustration par les vraies photos de Casa Demo.
 7. Supprimez les commandes de test (voir plus bas) avant l'ouverture.
 
+## Un seul site pour tout le monde
+Les clients et le personnel utilisent **la même adresse** et la même application (pas deux sites à relier) :
+- clients : `https://votre-domaine/t/12?c=1234` (c'est ce que contient le QR de la table 12) ;
+- personnel et gérant : `https://votre-domaine/staff` ; borne de pointage : `https://votre-domaine/pointage`.
+Une commande envoyée par le client arrive en temps réel à l'écran de cuisine et à la salle : même serveur, même base.
+
+## Contre la fraude au QR code
+- Le QR fixe la table : le client ne peut pas la changer, il saisit seulement prénom, nom et téléphone.
+- Le code à 4 chiffres est dans le QR ; un code photographié ne suffit pas seul (un client inconnu est confirmé par un serveur).
+- **Contrôle de position** : dans « Présence du personnel », définissez le lieu du restaurant puis cochez « Anti-fraude clients ». Une commande passée depuis le restaurant part directement en cuisine ; position refusée ou imprécise → un serveur confirme ; à plus de 1,5 km → refusée. Cela demande le HTTPS (la localisation est bloquée sinon).
+- Renouvelez les codes des tables régulièrement (« QR codes des tables ») et imprimez les QR sur des supports fixés aux tables.
+- Une adresse GPS peut être falsifiée par un utilisateur averti : la confirmation par un serveur reste la vraie barrière.
+
 ## Sauvegardes (automatiques)
 - Une sauvegarde **quotidienne** est faite par le site lui-même dans `sauvegardes/` (volume Docker `backups`), 30 jours conservés. À chaque sauvegarde, elle est **restaurée dans une base temporaire et comparée** : si quelque chose ne va pas, une alerte part (voir `ALERT_WEBHOOK_URL`).
 - Mettez `BACKUP_PASSPHRASE` dans `.env` : les fichiers sont alors chiffrés (ils contiennent des données clients). **Gardez cette phrase ailleurs aussi : sans elle, aucune restauration.**

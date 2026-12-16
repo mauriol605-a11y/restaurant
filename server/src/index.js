@@ -66,4 +66,10 @@ process.on('unhandledRejection', (e) => { console.error(e); recordError('serveur
 process.on('uncaughtException', async (e) => { console.error(e); await recordError('serveur', e, 'uncaughtException'); process.exit(1); });
 if (process.env.BACKUP_DIR) scheduleBackups(path.resolve(process.env.BACKUP_DIR), { keep: Number(process.env.BACKUP_KEEP || 30) });
 
+// Au redémarrage automatique (mode développement), l'ancien processus peut encore tenir le port quelques secondes : on réessaie.
+let tries = 0;
+httpServer.on('error', (e) => {
+  if (e.code === 'EADDRINUSE' && tries++ < 15) { console.log(`Port ${PORT} occupé, nouvel essai (${tries}/15)…`); setTimeout(() => httpServer.listen(PORT), 1000); return; }
+  throw e;
+});
 httpServer.listen(PORT, () => console.log(`API prête sur http://localhost:${PORT}`));
